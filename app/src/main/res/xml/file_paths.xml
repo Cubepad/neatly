@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Where the camera app writes a new photo (encrypted right after capture). -->
+    <files-path name="images" path="images/" />
+    <!-- Short-lived decrypted copies made only when you share a photo. -->
+    <cache-path name="shared" path="shared/" />
+</paths>

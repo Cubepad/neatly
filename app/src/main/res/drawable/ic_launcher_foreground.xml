@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- A second sheet behind, tilted and see-through -->
+    <group android:pivotX="54" android:pivotY="54" android:rotation="14">
+        <path
+            android:fillColor="#8A3E9BC9"
+            android:pathData="M42,26h24a12,12 0,0 1,12 12v32a12,12 0,0 1,-12 12h-24a12,12 0,0 1,-12 -12v-32a12,12 0,0 1,12 -12z" />
+    </group>
+    <!-- The page: mint fading into sky blue, with its top-right corner turned down -->
+    <path android:pathData="M43,28H55L76,51V69a11,11 0,0 1,-11 11H43a11,11 0,0 1,-11 -11V39a11,11 0,0 1,11 -11z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="72" android:startY="30"
+                android:endX="34" android:endY="80"
+                android:startColor="#FFE4FBF2"
+                android:centerColor="#FFB8EEE2"
+                android:endColor="#FF6FC0EE" />
+        </aapt:attr>
+    </path>
+    <!-- Soft shadow the curl casts on the page -->
+    <path android:pathData="M53.5,29.5V41.5a11,11 0,0 0,11 11H76.5L76,51L55,28z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="58" android:startY="47"
+                android:endX="52" android:endY="53"
+                android:startColor="#3D0B4A63"
+                android:endColor="#000B4A63" />
+        </aapt:attr>
+    </path>
+    <!-- The curl -->
+    <path android:pathData="M55,28V40a11,11 0,0 0,11 11H76z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="59" android:startY="47"
+                android:endX="69" android:endY="37"
+                android:startColor="#FF0F8F9E"
+                android:centerColor="#FF2BB8B0"
+                android:endColor="#FF8EE8D2" />
+        </aapt:attr>
+    </path>
+</vector>

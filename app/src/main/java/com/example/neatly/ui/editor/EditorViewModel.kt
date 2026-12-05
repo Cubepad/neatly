@@ -1,0 +1,338 @@
+package com.example.neatly.ui.editor
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.neatly.data.ChecklistItem
+import com.example.neatly.data.groups
+import com.example.neatly.data.toggled
+import com.example.neatly.data.Note
+import com.example.neatly.data.NotesRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Holds one note while it's being edited. Changes are auto-saved after a short pause, and a
+ * coalescing history gives the editor undo / redo.
+ */
+class EditorViewModel(
+    val repository: NotesRepository,
+    private val noteId: Long,
+    initial: Note?,
+) : ViewModel() {
+
+    private val _note = MutableStateFlow(initial ?: Note())
+    val note: StateFlow<Note> = _note.asStateFlow()
+
+    /** Bumped whenever the text changes from somewhere other than typing (undo, dictation…). */
+    private val _revision = MutableStateFlow(0)
+    val revision = _revision.asStateFlow()
+
+    private val _loaded = MutableStateFlow(noteId == 0L)
+    val loaded = _loaded.asStateFlow()
+
+    private val _saved = MutableStateFlow(true)
+    val saved = _saved.asStateFlow()
+
+    /** Item to focus after it's been added (e.g. pressing enter on a checklist row). */
+    private val _focusItem = MutableStateFlow<String?>(null)
+    val focusItem = _focusItem.asStateFlow()
+
+    private val undoStack = ArrayDeque<Note>()
+    private val redoStack = ArrayDeque<Note>()
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo = _canUndo.asStateFlow()
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo = _canRedo.asStateFlow()
+    private var lastHistoryPush = 0L
+
+    private var saveJob: Job? = null
+
+    /** The note as it was when this editing session started, kept for version history. */
+    private var original: Note? = null
+    private var dirty = initial != null && !initial.isBlank
+
+    init {
+        if (noteId != 0L) {
+            viewModelScope.launch {
+                repository.get(noteId)?.let { _note.value = it; original = it }
+                _revision.value++
+                _loaded.value = true
+            }
+        }
+    }
+
+    private fun edit(coalesce: Boolean = true, f: (Note) -> Note) {
+        val before = _note.value
+        val after = f(before).copy(updatedAt = System.currentTimeMillis())
+        if (after.copy(updatedAt = 0) == before.copy(updatedAt = 0)) return
+        val t = System.currentTimeMillis()
+        // Typing bursts collapse into a single undo step; discrete actions are always a step.
+        if (!coalesce || t - lastHistoryPush > 900) {
+            undoStack.addLast(before)
+            if (undoStack.size > 100) undoStack.removeFirst()
+            redoStack.clear()
+        }
+        lastHistoryPush = t
+        _note.value = after
+        syncHistoryFlags()
+        scheduleSave()
+    }
+
+    private fun syncHistoryFlags() {
+        _canUndo.value = undoStack.isNotEmpty()
+        _canRedo.value = redoStack.isNotEmpty()
+    }
+
+    fun undo() {
+        val prev = undoStack.removeLastOrNull() ?: return
+        redoStack.addLast(_note.value)
+        _note.value = prev.copy(id = _note.value.id)
+        _revision.value++
+        lastHistoryPush = 0
+        syncHistoryFlags()
+        scheduleSave()
+    }
+
+    fun redo() {
+        val next = redoStack.removeLastOrNull() ?: return
+        undoStack.addLast(_note.value)
+        _note.value = next.copy(id = _note.value.id)
+        _revision.value++
+        lastHistoryPush = 0
+        syncHistoryFlags()
+        scheduleSave()
+    }
+
+    private fun scheduleSave() {
+        dirty = true
+        _saved.value = false
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(600)
+            persist()
+        }
+    }
+
+    private suspend fun persist() {
+        val n = _note.value
+        if (n.isBlank && n.id == 0L) return
+        if (n.isSealedShut) return // can't edit what we can't read
+        val id = try {
+            // If the note was archived / trashed / merged from the list while open here, keep that.
+            val current = if (n.id != 0L) repository.get(n.id) else null
+            repository.save(
+                if (current == null) n
+                else n.copy(isTrashed = current.isTrashed, trashedAt = current.trashedAt, isArchived = current.isArchived)
+            )
+        } catch (e: com.example.neatly.security.VaultLockedException) {
+            return // vault locked mid-edit: keep the last saved version
+        }
+        if (n.id == 0L) _note.value = _note.value.copy(id = id)
+        dirty = false
+        _saved.value = true
+    }
+
+    // ---- Text ----------------------------------------------------------------------------
+
+    fun setTitle(v: String) = edit { it.copy(title = v) }
+    fun setContent(v: String) = edit { it.copy(content = v) }
+
+    // ---- Checklist -----------------------------------------------------------------------
+
+    fun toggleChecklistMode() {
+        convertMode()
+        _revision.value++
+    }
+
+    private fun convertMode() = edit(coalesce = false) { n ->
+        if (n.isChecklist) {
+            n.copy(
+                isChecklist = false,
+                content = n.items.filter { it.text.isNotBlank() }.joinToString("\n") { it.text },
+                items = emptyList(),
+            )
+        } else {
+            val lines = n.content.lines().map { it.trim().removePrefix("- ").removePrefix("* ") }
+                .filter { it.isNotBlank() }
+            n.copy(
+                isChecklist = true,
+                items = lines.map { ChecklistItem(text = it) }.ifEmpty { listOf(ChecklistItem()) },
+                content = "",
+            )
+        }
+    }
+
+    fun setItemText(id: String, text: String) {
+        // Pasting multiple lines splits them into separate items.
+        if ('\n' in text) {
+            val parts = text.split('\n')
+            edit(coalesce = false) { n ->
+                val idx = n.items.indexOfFirst { it.id == id }
+                if (idx < 0) return@edit n
+                val first = n.items[idx].copy(text = parts.first())
+                val extra = parts.drop(1).map { ChecklistItem(text = it) }
+                _focusItem.value = extra.lastOrNull()?.id
+                n.copy(items = n.items.toMutableList().apply {
+                    set(idx, first)
+                    addAll(idx + 1, extra)
+                })
+            }
+        } else {
+            edit { n -> n.copy(items = n.items.map { if (it.id == id) it.copy(text = text) else it }) }
+        }
+    }
+
+    /** Ticking a parent ticks its sub-items too; unticking it leaves them as they were. */
+    fun toggleItem(id: String) = edit(coalesce = false) { n -> n.copy(items = n.items.toggled(id)) }
+
+    /** Makes an item a sub-item of the one above it (or back into a normal item). */
+    fun setIndent(id: String, indent: Int) = edit(coalesce = false) { n ->
+        val idx = n.items.indexOfFirst { it.id == id }
+        if (idx <= 0 && indent > 0) return@edit n // the first item can't be a sub-item
+        n.copy(items = n.items.map { if (it.id == id) it.copy(indent = indent.coerceIn(0, 1)) else it })
+    }
+
+    fun setDue(id: String, due: Long?) = edit(coalesce = false) { n ->
+        n.copy(items = n.items.map { if (it.id == id) it.copy(due = due) else it })
+    }
+
+    fun addItem(afterId: String? = null) {
+        // A new item after a sub-item is a sub-item too, so you can keep listing steps.
+        val indent = afterId?.let { id -> _note.value.items.firstOrNull { it.id == id }?.indent } ?: 0
+        val item = ChecklistItem(indent = indent)
+        edit(coalesce = false) { n ->
+            val idx = afterId?.let { id -> n.items.indexOfFirst { it.id == id } } ?: -1
+            val list = n.items.toMutableList()
+            if (idx >= 0) list.add(idx + 1, item) else {
+                // New items go after the last unchecked item so they don't land among done ones.
+                val lastOpen = list.indexOfLast { !it.checked }
+                list.add(lastOpen + 1, item)
+            }
+            n.copy(items = list)
+        }
+        _focusItem.value = item.id
+    }
+
+    /** Removes an item; returns the id of the item that should take focus instead. */
+    fun removeItem(id: String): String? {
+        val items = _note.value.items
+        val idx = items.indexOfFirst { it.id == id }
+        val focus = items.getOrNull(idx - 1)?.id ?: items.getOrNull(idx + 1)?.id
+        edit(coalesce = false) { n -> n.copy(items = n.items.filterNot { it.id == id }) }
+        _focusItem.value = focus
+        return focus
+    }
+
+    fun moveItem(from: Int, to: Int) = edit(coalesce = false) { n ->
+        if (from !in n.items.indices || to !in n.items.indices) return@edit n
+        n.copy(items = n.items.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
+    fun sortItems() = edit(coalesce = false) { n ->
+        // Sorts the top-level items; sub-items travel with their parent.
+        val (open, done) = n.items.groups().partition { !it.root.checked }
+        n.copy(items = open.sortedBy { it.root.text.lowercase() }.flatMap { it.all } + done.flatMap { it.all })
+    }
+
+    fun clearChecked() = edit(coalesce = false) { n -> n.copy(items = n.items.filterNot { it.checked }) }
+    fun uncheckAll() = edit(coalesce = false) { n -> n.copy(items = n.items.map { it.copy(checked = false) }) }
+    fun focusConsumed() { _focusItem.value = null }
+
+    // ---- Metadata --------------------------------------------------------------------------
+
+    fun setColor(key: String) = edit(coalesce = false) { it.copy(colorKey = key) }
+    fun togglePin() = edit(coalesce = false) { it.copy(isPinned = !it.isPinned, pinOrder = if (!it.isPinned) System.currentTimeMillis() else it.pinOrder) }
+    /** Re-reads the note, e.g. after the vault was unlocked. */
+    fun reload() {
+        if (noteId == 0L && _note.value.id == 0L) return
+        viewModelScope.launch {
+            repository.get(_note.value.id.takeIf { it != 0L } ?: noteId)?.let { _note.value = it }
+            _revision.value++
+        }
+    }
+
+    fun setLocked(locked: Boolean) = edit(coalesce = false) { it.copy(isLocked = locked, isPinned = if (locked) false else it.isPinned, sealed = null) }
+
+    fun setShowLinkPreviews(show: Boolean) = edit(coalesce = false) { it.copy(showLinkPreviews = show) }
+    fun setReminder(at: Long?, repeat: com.example.neatly.data.ReminderRepeat = com.example.neatly.data.ReminderRepeat.None) =
+        edit(coalesce = false) { it.copy(reminderAt = at, reminderRepeat = if (at == null) "none" else repeat.key) }
+
+    // ---- Images & quick input ---------------------------------------------------------------
+
+    fun addImages(names: List<String>) {
+        if (names.isEmpty()) return
+        edit(coalesce = false) { it.copy(images = it.images + names) }
+    }
+
+    fun removeImage(name: String) = edit(coalesce = false) { it.copy(images = it.images - name) }
+
+    fun moveImage(from: Int, to: Int) = edit(coalesce = false) { n ->
+        if (from !in n.images.indices || to !in n.images.indices) n
+        else n.copy(images = n.images.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
+    fun moveImage(name: String, delta: Int) {
+        val i = _note.value.images.indexOf(name)
+        if (i >= 0) moveImage(i, i + delta)
+    }
+
+    fun makeCover(name: String) = edit(coalesce = false) { it.copy(images = listOf(name) + (it.images - name)) }
+
+    /** Appends text (dictation, a drop…) to the note, as a new item for checklists. */
+    fun appendText(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        edit(coalesce = false) { n ->
+            if (n.isChecklist) {
+                n.copy(items = n.items.filter { it.text.isNotBlank() || it.checked } + t.lines().filter { it.isNotBlank() }.map { ChecklistItem(text = it) })
+            } else {
+                n.copy(content = if (n.content.isBlank()) t else n.content.trimEnd() + "\n" + t)
+            }
+        }
+        _revision.value++
+    }
+    fun toggleLabel(id: Long) = edit(coalesce = false) { n ->
+        n.copy(labelIds = if (id in n.labelIds) n.labelIds - id else n.labelIds + id)
+    }
+
+    /** Saves right now (used before pinning a shortcut, which needs a real id). */
+    suspend fun flush(): Note? {
+        saveJob?.cancel()
+        val n = _note.value
+        if (n.isBlank) return null
+        persist()
+        return _note.value
+    }
+
+    /** Called when leaving the editor: flush pending changes, and drop notes left empty. */
+    private fun changedSinceOpen(n: Note): Boolean {
+        val o = original ?: return false
+        return o.title != n.title || o.content != n.content || o.items != n.items || o.isChecklist != n.isChecklist
+    }
+
+    fun history() = repository.history(_note.value.id)
+
+    fun restoreVersion(v: com.example.neatly.data.NoteVersion) {
+        edit(coalesce = false) { it.copy(title = v.title, content = v.content, items = v.items, isChecklist = v.isChecklist) }
+        _revision.value++
+    }
+
+    suspend fun close(): Note? = withContext(NonCancellable) {
+        saveJob?.cancel()
+        val n = _note.value
+        original?.let { o -> if (!n.isLocked && changedSinceOpen(n)) repository.addVersion(o) }
+        when {
+            n.isSealedShut -> n
+            n.isBlank && n.id != 0L -> { repository.deleteForever(listOf(n)); null }
+            n.isBlank -> null
+            dirty -> { persist(); _note.value }
+            else -> n
+        }
+    }
+}

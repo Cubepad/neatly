@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:padding="8dp" android:background="@drawable/widget_preview_bg">
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:orientation="horizontal" android:gravity="center" android:background="@drawable/widget_preview_primary">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_brand_mark" android:tint="#FF003734" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="New note" android:textColor="#FF003734" android:textSize="15sp" android:textStyle="bold" android:maxLines="1" android:layout_marginStart="10dp"/>
+    </LinearLayout><LinearLayout android:layout_width="56dp" android:layout_height="match_parent" android:layout_marginStart="8dp" android:gravity="center" android:background="@drawable/widget_preview_button">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_widget_checklist" android:tint="#FFE3EEEC" />
+    </LinearLayout><LinearLayout android:layout_width="56dp" android:layout_height="match_parent" android:layout_marginStart="8dp" android:gravity="center" android:background="@drawable/widget_preview_button">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_widget_mic" android:tint="#FFE3EEEC" />
+    </LinearLayout><LinearLayout android:layout_width="56dp" android:layout_height="match_parent" android:layout_marginStart="8dp" android:gravity="center" android:background="@drawable/widget_preview_button">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_widget_camera" android:tint="#FFE3EEEC" />
+    </LinearLayout>
+</LinearLayout>

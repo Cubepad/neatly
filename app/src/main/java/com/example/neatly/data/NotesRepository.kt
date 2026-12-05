@@ -1,0 +1,229 @@
+package com.example.neatly.data
+
+import android.content.Context
+import android.net.Uri
+import com.example.neatly.reminders.ReminderScheduler
+import com.example.neatly.security.Vault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class NotesRepository(private val context: Context) {
+    private val db = NeatlyDatabase.get(context)
+    private val notes = db.noteDao()
+    private val labelDao = db.labelDao()
+    private val converters = Converters()
+    private val reminders = ReminderScheduler(context)
+    private val previewDao = db.linkPreviewDao()
+    private val versions = db.versionDao()
+
+    fun history(noteId: Long): Flow<List<NoteVersion>> = versions.observe(noteId)
+
+    /** Saves what a note looked like before an edit. Locked notes never keep history. */
+    suspend fun addVersion(before: Note) {
+        if (before.isLocked || before.id == 0L || before.isBlank) return
+        versions.insert(NoteVersion(noteId = before.id, title = before.title, content = before.content, items = before.items, isChecklist = before.isChecklist))
+        versions.trim(before.id, 25)
+    }
+
+    suspend fun clearHistory(noteIds: List<Long>) = versions.deleteFor(noteIds)
+
+    fun linkPreviews(urls: List<String>): Flow<List<LinkPreview>> = previewDao.observe(urls)
+
+    /** Fetches a preview unless we already have a fresh one (failures retry after a day). */
+    suspend fun ensureLinkPreview(url: String) {
+        val existing = previewDao.get(url)
+        val stale = existing == null ||
+            (existing.failed && System.currentTimeMillis() - existing.fetchedAt > TimeUnit.DAYS.toMillis(1)) ||
+            System.currentTimeMillis() - existing.fetchedAt > TimeUnit.DAYS.toMillis(14)
+        if (stale) previewDao.upsert(LinkFetcher.fetch(url))
+    }
+
+    val allNotes: Flow<List<Note>> = notes.observeAll()
+    val labels: Flow<List<Label>> = labelDao.observeAll()
+
+    /** Locked notes are written encrypted; this never lets an open locked note hit disk as plain text. */
+    private fun stored(note: Note): Note = if (note.isLocked && note.sealed == null) Vault.seal(note) else note
+
+    /** Decrypts a locked note if the vault is open; otherwise returns it still sealed. */
+    fun reveal(note: Note): Note =
+        if (note.isSealedShut && Vault.unlocked.value) runCatching { Vault.open(note) }.getOrDefault(note) else note
+
+    suspend fun get(id: Long): Note? = notes.get(id)?.let(::reveal)
+
+    suspend fun save(note: Note): Long {
+        val id = notes.upsert(stored(note)).let { if (it == -1L || note.id != 0L) note.id else it }
+        com.example.neatly.reminders.StickyNotes.refresh(context, note.copy(id = id))
+        syncReminder(note.copy(id = id))
+        com.example.neatly.widget.NeatlyWidgets.refresh(context)
+        return id
+    }
+
+    suspend fun update(updated: List<Note>) {
+        notes.updateAll(updated.map(::stored))
+        updated.forEach { com.example.neatly.reminders.StickyNotes.refresh(context, it) }
+        updated.filter { it.isLocked }.map { it.id }.takeIf { it.isNotEmpty() }?.let { versions.deleteFor(it) }
+        updated.forEach { syncReminder(it) }
+        com.example.neatly.widget.NeatlyWidgets.refresh(context)
+    }
+
+    suspend fun restore(snapshot: List<Note>) {
+        notes.insertAll(snapshot.map(::stored))
+        snapshot.forEach { syncReminder(it) }
+        com.example.neatly.widget.NeatlyWidgets.refresh(context)
+    }
+
+    suspend fun deleteForever(toDelete: List<Note>) {
+        toDelete.forEach { reminders.cancel(it.id); com.example.neatly.reminders.StickyNotes.hide(context, it.id) }
+        versions.deleteFor(toDelete.map { it.id })
+        notes.deleteAll(toDelete)
+        com.example.neatly.widget.NeatlyWidgets.refresh(context)
+    }
+
+    suspend fun emptyTrash() = notes.emptyTrash()
+
+    /** Notes stay in the trash for [trashDays] days (Settings), then they're gone for good. */
+    suspend fun purgeOldTrash() =
+        notes.purgeTrashedBefore(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(trashDays))
+
+    suspend fun saveLabel(label: Label): Long = labelDao.upsert(label)
+
+    suspend fun deleteLabel(label: Label) {
+        labelDao.delete(label)
+        val affected = notes.getAll().filter { label.id in it.labelIds }
+        notes.updateAll(affected.map { n -> n.copy(labelIds = n.labelIds - label.id) })
+    }
+
+    fun canScheduleExactReminders() = reminders.canScheduleExact()
+
+    /** Removes image files that no note uses any more. */
+    suspend fun cleanupImages() {
+        ImageStore.encryptLegacy(context)
+        ImageStore.cleanup(context, notes.getAll().flatMap { it.images }.toSet())
+    }
+
+    suspend fun rescheduleAllReminders() {
+        notes.upcomingReminders(System.currentTimeMillis()).forEach { syncReminder(it) }
+    }
+
+    private fun syncReminder(note: Note) {
+        val at = note.reminderAt
+        if (at != null && at > System.currentTimeMillis() && !note.isTrashed) {
+            reminders.schedule(note.id, at)
+        } else {
+            reminders.cancel(note.id)
+        }
+    }
+
+    // ---- Backup -------------------------------------------------------------------------
+
+    /** Thrown when a backup is password-protected and no (or no correct) password was given. */
+    class BackupPasswordNeeded : Exception("This backup is protected with a password")
+
+    suspend fun exportTo(uri: Uri): Int = withContext(Dispatchers.IO) {
+        val (json, count) = backupJson()
+        context.contentResolver.openOutputStream(uri, "wt")?.use {
+            it.write(json.toByteArray())
+        } ?: error("Couldn't open file")
+        count
+    }
+
+    /** Every note and label as a backup document, plus how many notes it holds. */
+    suspend fun backupJson(): Pair<String, Int> = withContext(Dispatchers.IO) {
+        // Locked notes stay locked: they're never written into a backup file.
+        val all = notes.getAll().filterNot { it.isLocked }
+        val root = JSONObject()
+            .put("app", "neatly")
+            .put("version", 1)
+            .put("exportedAt", System.currentTimeMillis())
+            .put("labels", JSONArray().apply {
+                labelDao.getAll().forEach { put(JSONObject().put("id", it.id).put("name", it.name)) }
+            })
+            .put("notes", JSONArray().apply {
+                all.forEach { n ->
+                    put(
+                        JSONObject()
+                            .put("title", n.title)
+                            .put("content", n.content)
+                            .put("isChecklist", n.isChecklist)
+                            .put("items", JSONArray(converters.itemsToJson(n.items)))
+                            .put("color", n.colorKey)
+                            .put("labels", converters.idsToString(n.labelIds))
+                            .put("pinned", n.isPinned)
+                            .put("pinOrder", n.pinOrder)
+                            .put("archived", n.isArchived)
+                            .put("trashed", n.isTrashed)
+                            .put("trashedAt", n.trashedAt ?: JSONObject.NULL)
+                            .put("reminderAt", n.reminderAt ?: JSONObject.NULL)
+                            .put("repeat", n.reminderRepeat)
+                            .put("createdAt", n.createdAt)
+                            .put("updatedAt", n.updatedAt)
+                    )
+                }
+            })
+        root.toString(2) to all.size
+    }
+
+    suspend fun importFrom(uri: Uri, password: String? = null): Int = withContext(Dispatchers.IO) {
+        // Backups come from outside the app, so treat them as untrusted: cap the size and the
+        // number / length of everything we read.
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val limit = 20 * 1024 * 1024
+            input.readNBytes(limit + 1).also { require(it.size <= limit) { "Backup file is too large" } }
+        } ?: error("Couldn't open file")
+        val text = if (com.example.neatly.security.BackupCrypto.isEncrypted(bytes)) {
+            if (password == null) throw BackupPasswordNeeded()
+            com.example.neatly.security.BackupCrypto.decrypt(bytes, password).decodeToString()
+        } else bytes.decodeToString()
+        val root = JSONObject(text)
+        require(root.optString("app") == "neatly") { "This isn't a Neatly backup" }
+
+        // Merge labels by name so importing twice doesn't duplicate them.
+        val existing = labelDao.getAll().associateBy { it.name.lowercase() }
+        val idMap = mutableMapOf<Long, Long>()
+        val labelArray = root.optJSONArray("labels") ?: JSONArray()
+        for (i in 0 until labelArray.length()) {
+            val o = labelArray.getJSONObject(i)
+            val name = o.getString("name")
+            val newId = existing[name.lowercase()]?.id ?: labelDao.upsert(Label(name = name))
+            idMap[o.getLong("id")] = newId
+        }
+
+        val noteArray = root.optJSONArray("notes") ?: JSONArray()
+        require(noteArray.length() <= 20_000) { "Too many notes in backup" }
+        val imported = List(noteArray.length()) { i ->
+            val o = noteArray.getJSONObject(i)
+            Note(
+                title = o.optString("title").take(2_000),
+                content = o.optString("content").take(1_000_000),
+                isChecklist = o.optBoolean("isChecklist"),
+                items = converters.jsonToItems(o.optJSONArray("items")?.toString() ?: "[]"),
+                colorKey = o.optString("color", NoteColorKeys.DEFAULT),
+                labelIds = converters.stringToIds(o.optString("labels")).mapNotNull { idMap[it] },
+                isPinned = o.optBoolean("pinned"),
+                pinOrder = o.optLong("pinOrder"),
+                isArchived = o.optBoolean("archived"),
+                isTrashed = o.optBoolean("trashed"),
+                trashedAt = if (o.isNull("trashedAt")) null else o.optLong("trashedAt"),
+                reminderAt = if (o.isNull("reminderAt")) null else o.optLong("reminderAt"),
+                reminderRepeat = o.optString("repeat", "none"),
+                createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+            )
+        }
+        // Restoring the same backup twice (or one that overlaps) shouldn't duplicate notes:
+        // skip any note that's already here with the same creation time and contents.
+        fun key(n: Note) = "${n.createdAt}|${n.title}|${n.content}|${n.isChecklist}|${n.items.joinToString("\u0001") { it.text + it.checked }}"
+        val existingKeys = notes.getAll().filterNot { it.isLocked }.map(::key).toHashSet()
+        val fresh = imported.filter { existingKeys.add(key(it)) }
+        fresh.forEach { save(it) }
+        fresh.size
+    }
+
+    companion object {
+        @Volatile var trashDays = 30L
+    }
+}

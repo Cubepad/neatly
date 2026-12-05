@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Neatly</string>
+    <string name="shortcut_new_note">New note</string>
+    <string name="shortcut_new_checklist">New checklist</string>
+    <string name="widget_note_label">Note</string>
+    <string name="widget_note_description">Keep a note or checklist on your home screen and tick items off</string>
+    <string name="widget_quick_label">Quick note</string>
+    <string name="widget_quick_description">Start a note, list, voice note or photo note in one tap</string>
+    <string name="widget_list_label">Notes</string>
+    <string name="widget_list_description">Your pinned or most recent notes, one tap away</string>
+    <string name="widget_today_label">Today</string>
+    <string name="widget_today_description">Reminders and checklist items due today</string>
+</resources>
