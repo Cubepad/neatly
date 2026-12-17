@@ -2,34 +2,80 @@
 
 A private, offline-first notes app for Android, built with Jetpack Compose and Material 3 Expressive.
 
+![Three phones showing Neatly: a note with a photo, the home screen, and a packing checklist](docs/images/neatly-hero.png)
+
+Notes, checklists, photos and reminders in one place. No account, and your notes are encrypted on your phone.
+
 ## Features
 
-- **Notes and checklists** with rich text (bold, italic, headings, lists, highlights), nested checklist items and due dates.
-- **Photos, dictation and sketches** in any note, plus share-as-image cards.
-- **Reminders** that repeat, with quick picks or plain-words input ("tomorrow 6pm", "in 20 min", "every monday 8am").
-- **Labels, colours, pinning and fast search** with filters for type, label, colour, reminders and links.
-- **Links**: preview cards for web addresses (with or without `https://`) and `[[links]]` between notes with backlinks.
-- **Privacy**: an encrypted database (SQLCipher), locked notes in a vault, app lock with biometrics, and encrypted backups.
-- **Home screen widgets**: a single note or checklist you can tick, pinned/recent notes, today's reminders and to-dos, and quick capture.
-- **Tablets and keyboards**: list-detail layout, full-screen note view and keyboard shortcuts.
-- **Themes**: several colour themes, wallpaper colours, your own custom themes and pure black.
+**Write**
+- Rich text: headings, bold, italic, lists, quotes and highlights
+- Checklists with sub-items, due dates and a progress bar
+- Photos, sketches and dictation in any note
+- `[[Links]]` between notes, with backlinks
+- Preview cards for web addresses, with or without `https://`
+- Share a note as an image card
+
+**Stay on top of things**
+- Reminders in plain words: "tomorrow 6pm", "in 20 min", "every monday 8am"
+- Reminder suggestions picked up from what you wrote
+- Upcoming reminders and open tasks at the top of the home screen
+- Widgets for a single note or checklist, your notes, today's plan and quick capture
+
+**Find it again**
+- Labels, note colours and pinning
+- Search across notes, the archive and the trash, with filters for type, label, colour, reminders and links
+
+![Three phones showing Neatly: typing a reminder as "friday 10am", the notes grid, and the colour themes](docs/images/neatly-features.png)
+
+**Make it yours**
+- Light, dark and pure black, with built-in colour themes
+- Colours from your wallpaper, or a theme you create yourself
+- A two-pane layout on tablets, with a full-screen view for writing
+
+![Three phones showing Neatly in the dark theme: search results, the home screen, and the notes grid](docs/images/neatly-dark.png)
+
+## Privacy
+
+- No account, no ads, no analytics.
+- Notes are stored in an encrypted database (SQLCipher), and photos are encrypted too.
+- Sensitive notes can be locked in a vault behind your fingerprint, face or screen lock. The whole app can be locked the same way.
+- Backups are encrypted with a password you choose.
+- Neatly itself only goes online to fetch link previews, which you can turn off in Settings. Dictation uses your phone's own speech service.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl + N | New note |
+| Ctrl + L | New checklist |
+| Ctrl + F | Search, or find in the open note |
+| Ctrl + B / I / U | Bold, italic, underline |
+| Ctrl + K | Link to another note |
+| Ctrl + P | Pin or unpin |
+| Ctrl + Z / Y | Undo, redo |
+| Ctrl + , | Settings |
 
 ## Building
 
-Requirements: Android Studio with Android SDK 37, JDK 17 or newer. Minimum Android version: 13 (API 33).
+You need Android Studio with Android SDK 37, and JDK 17 or newer. Neatly runs on Android 13 (API 33) and later.
 
 ```
+git clone https://github.com/Cubepad/neatly-android.git
+cd neatly-android
 ./gradlew :app:assembleDebug
 ```
 
-Release builds are minified with R8. The release build type is signed with the debug key so it can be installed for testing; set up your own signing config before publishing.
-
-Unit tests:
+Run the unit tests with:
 
 ```
 ./gradlew :app:testDebugUnitTest
 ```
 
-## Privacy
+Release builds are minified with R8 and signed with the debug key so they can be installed for testing. Set up your own signing key before publishing.
 
-Neatly has no account and no analytics. Everything is stored encrypted on the device. It only goes online to fetch link previews, which can be turned off in Settings.
+## Built with
+
+Kotlin, Jetpack Compose, Material 3 Expressive, Room, SQLCipher, Glance, WorkManager and Coil.
+
+The notes in the screenshots are sample data.
