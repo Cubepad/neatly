@@ -1,49 +1,57 @@
 # Neatly
 
-A private, offline-first notes app for Android, built with Jetpack Compose and Material 3 Expressive.
+A private notes app for Android. Your notes, checklists, photos and reminders live in one place, encrypted on your phone, with no account to create.
 
 ![Three phones showing Neatly: a note with a photo, the home screen, and a packing checklist](docs/images/neatly-hero.png)
 
-Notes, checklists, photos and reminders in one place. No account, and your notes are encrypted on your phone.
+## What you can do
 
-## Features
-
-**Write**
-- Rich text: headings, bold, italic, lists, quotes and highlights
-- Checklists with sub-items, due dates and a progress bar
-- Photos, sketches and dictation in any note
-- `[[Links]]` between notes, with backlinks
-- Preview cards for web addresses, with or without `https://`
-- Share a note as an image card
+**Write it down**
+- Format your notes with headings, bold, italic, lists, quotes and highlights.
+- Make checklists with sub-items, due dates and a progress bar.
+- Add photos, sketches and dictation to any note.
+- Link notes together by typing `[[`, and see which notes link back.
+- Paste a web address to get a preview card.
+- Share a note as a picture.
 
 **Stay on top of things**
-- Reminders in plain words: "tomorrow 6pm", "in 20 min", "every monday 8am"
-- Reminder suggestions picked up from what you wrote
-- Upcoming reminders and open tasks at the top of the home screen
-- Widgets for a single note or checklist, your notes, today's plan and quick capture
+- Set reminders in plain words: "tomorrow 6pm", "in 20 min", "every monday 8am".
+- Write "Call Sam tomorrow at 6" and Neatly offers the reminder for you.
+- See upcoming reminders and open tasks at the top of the home screen.
+- Put a note, a checklist, today's plan or a quick-note button on your home screen with widgets.
 
 **Find it again**
-- Labels, note colours and pinning
-- Search across notes, the archive and the trash, with filters for type, label, colour, reminders and links
+- Organise with labels, colours and pins.
+- Search everything, including the archive and trash, and filter by type, label, colour, reminders or links.
 
 ![Three phones showing Neatly: typing a reminder as "friday 10am", the notes grid, and the colour themes](docs/images/neatly-features.png)
 
 **Make it yours**
-- Light, dark and pure black, with built-in colour themes
-- Colours from your wallpaper, or a theme you create yourself
-- A two-pane layout on tablets, with a full-screen view for writing
+- Choose light, dark or pure black, and pick from the built-in colour themes.
+- Use the colours from your wallpaper, or create your own theme.
+- On a tablet, keep your list and note side by side, or open a note full screen to write.
 
 ![Three phones showing Neatly in the dark theme: search results, the home screen, and the notes grid](docs/images/neatly-dark.png)
 
-## Privacy
+## Your privacy
 
-- No account, no ads, no analytics.
-- Notes are stored in an encrypted database (SQLCipher), and photos are encrypted too.
-- Sensitive notes can be locked in a vault behind your fingerprint, face or screen lock. The whole app can be locked the same way.
-- Backups are encrypted with a password you choose.
-- Neatly itself only goes online to fetch link previews, which you can turn off in Settings. Dictation uses your phone's own speech service.
+- **No account, ads or tracking.** Your notes stay on your phone unless you share them or back them up.
+- **Encrypted.** Your notes and photos are encrypted on your device.
+- **Locked notes.** Put sensitive notes behind your fingerprint, face or screen lock, or lock the whole app. If you remove your phone's screen lock, locked notes can't be recovered.
+- **Rarely online.** Neatly only goes online to fetch link previews, which contacts the linked website. You can turn that off in Settings. Dictation uses your phone's own speech service.
+
+## Backing up your notes
+
+Your notes are only on your phone, so it's worth keeping a backup. Both options are in Settings:
+
+- **Automatic backups** save a password-protected copy every day or week to a folder you choose. If you forget the password, those backups can't be opened.
+- **Back up notes** saves a copy whenever you like. This file isn't encrypted, so keep it somewhere safe.
+
+Locked notes and photos aren't included in either kind of backup.
 
 ## Keyboard shortcuts
+
+If you use a keyboard with your phone or tablet:
 
 | Shortcut | Action |
 | --- | --- |
@@ -56,23 +64,21 @@ Notes, checklists, photos and reminders in one place. No account, and your notes
 | Ctrl + Z / Y | Undo, redo |
 | Ctrl + , | Settings |
 
-## Building
+## Installing
 
-You need Android Studio with Android SDK 37, and JDK 17 or newer. Neatly runs on Android 13 (API 33) and later.
+Neatly needs Android 13 or later. There's no ready-made download yet, so for now you install it from the source code:
 
-```
-git clone https://github.com/Cubepad/neatly-android.git
-cd neatly-android
-./gradlew :app:assembleDebug
-```
+1. Install [Android Studio](https://developer.android.com/studio).
+2. Choose **Clone Repository** and enter `https://github.com/Cubepad/neatly-android.git`.
+3. Connect your phone with USB debugging turned on, then press **Run**.
 
-Run the unit tests with:
+Prefer the command line? With your phone connected, run this in the project folder:
 
 ```
-./gradlew :app:testDebugUnitTest
+./gradlew :app:installDebug
 ```
 
-Release builds are minified with R8 and signed with the debug key so they can be installed for testing. Set up your own signing key before publishing.
+Once it's on your phone, the Help page in the app explains every feature.
 
 ## Built with
 
