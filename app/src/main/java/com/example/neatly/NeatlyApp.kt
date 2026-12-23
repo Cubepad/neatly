@@ -441,8 +441,7 @@ private fun AppLockScreen(onUnlock: () -> Unit) {
 @Composable
 private fun DetailPlaceholder(onNote: () -> Unit, onList: () -> Unit) {
     val haptics = rememberHaptics()
-    val spin = rememberInfiniteTransition(label = "ph")
-    val rot by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(30_000, easing = LinearEasing)), label = "r")
+    val rot = rememberSettlingRotation()
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -450,7 +449,7 @@ private fun DetailPlaceholder(onNote: () -> Unit, onList: () -> Unit) {
     ) {
         Box(contentAlignment = Alignment.Center) {
             val shape = MaterialShapes.Cookie9Sided.toShape()
-            Box(Modifier.size(140.dp).graphicsLayerRotate(rot).clip(shape).background(MaterialTheme.colorScheme.primaryContainer))
+            Box(Modifier.size(140.dp).graphicsLayer { rotationZ = rot() }.clip(shape).background(MaterialTheme.colorScheme.primaryContainer))
             Icon(Icons.AutoMirrored.Rounded.StickyNote2, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(52.dp))
         }
         Spacer(Modifier.height(24.dp))

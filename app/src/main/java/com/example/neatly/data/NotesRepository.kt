@@ -6,19 +6,23 @@ import com.example.neatly.reminders.ReminderScheduler
 import com.example.neatly.security.Vault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 class NotesRepository(private val context: Context) {
-    private val db = NeatlyDatabase.get(context)
-    private val notes = db.noteDao()
-    private val labelDao = db.labelDao()
+    // Opened on first use (see NeatlyDatabase.warmUp), so creating a repository never blocks the UI.
+    private val db by lazy { NeatlyDatabase.get(context) }
+    private val notes by lazy { db.noteDao() }
+    private val labelDao by lazy { db.labelDao() }
     private val converters = Converters()
     private val reminders = ReminderScheduler(context)
-    private val previewDao = db.linkPreviewDao()
-    private val versions = db.versionDao()
+    private val previewDao by lazy { db.linkPreviewDao() }
+    private val versions by lazy { db.versionDao() }
 
     fun history(noteId: Long): Flow<List<NoteVersion>> = versions.observe(noteId)
 
@@ -42,8 +46,8 @@ class NotesRepository(private val context: Context) {
         if (stale) previewDao.upsert(LinkFetcher.fetch(url))
     }
 
-    val allNotes: Flow<List<Note>> = notes.observeAll()
-    val labels: Flow<List<Label>> = labelDao.observeAll()
+    val allNotes: Flow<List<Note>> = flow { emitAll(notes.observeAll()) }.flowOn(Dispatchers.IO)
+    val labels: Flow<List<Label>> = flow { emitAll(labelDao.observeAll()) }.flowOn(Dispatchers.IO)
 
     /** Locked notes are written encrypted; this never lets an open locked note hit disk as plain text. */
     private fun stored(note: Note): Note = if (note.isLocked && note.sealed == null) Vault.seal(note) else note
@@ -101,8 +105,10 @@ class NotesRepository(private val context: Context) {
 
     /** Removes image files that no note uses any more. */
     suspend fun cleanupImages() {
-        ImageStore.encryptLegacy(context)
-        ImageStore.cleanup(context, notes.getAll().flatMap { it.images }.toSet())
+        ImageStore.upgradeEncryption(context)
+        val used = notes.getAll().flatMap { it.images }.toSet()
+        ImageStore.cleanup(context, used)
+        com.example.neatly.ui.components.ImageRatios.keepOnly(used)
     }
 
     suspend fun rescheduleAllReminders() {

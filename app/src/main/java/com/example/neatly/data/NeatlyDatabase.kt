@@ -160,6 +160,8 @@ abstract class NeatlyDatabase : RoomDatabase() {
         private fun build(context: Context): NeatlyDatabase {
             System.loadLibrary("sqlcipher")
             val file = context.getDatabasePath(NAME)
+            // The usual case: the ready-made key opens the database straight away.
+            DatabaseKey.fast(context, file)?.takeIf { opens(file, it) }?.let { return room(context, it) }
             // A still-unencrypted database means no passphrase has protected anything yet, so
             // always start the migration with a brand-new one.
             if (file.exists() && isPlaintext(file)) DatabaseKey.reset(context)
@@ -190,10 +192,42 @@ abstract class NeatlyDatabase : RoomDatabase() {
                     key = ""
                 }
             }
-            return Room.databaseBuilder(context.applicationContext, NeatlyDatabase::class.java, NAME)
+            return room(context, key).also { if (key == passphrase) prepareFastKey(context, file, passphrase) }
+        }
+
+        private fun room(context: Context, key: String): NeatlyDatabase =
+            Room.databaseBuilder(context.applicationContext, NeatlyDatabase::class.java, NAME)
                 .openHelperFactory(net.zetetic.database.sqlcipher.SupportOpenHelperFactory(key.toByteArray(Charsets.US_ASCII)))
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
+
+        /**
+         * Tries a key without risking the file: SQLCipher's usual reaction to a database it can't
+         * read is to delete it as corrupt, so this uses a handler that does nothing.
+         */
+        private fun opens(file: java.io.File, key: String): Boolean = runCatching {
+            net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(
+                file.path, key.toByteArray(Charsets.US_ASCII), null,
+                net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE,
+                { _, _ -> }, null,
+            ).use { db ->
+                db.rawQuery("SELECT count(*) FROM sqlite_master", null).use { it.moveToFirst() }
+            }
+        }.getOrDefault(false)
+
+        /** Works out the fast key quietly after this launch, ready for the next one. */
+        private fun prepareFastKey(context: Context, file: java.io.File, passphrase: String) {
+            kotlin.concurrent.thread(name = "db-fast-key", priority = Thread.MIN_PRIORITY) {
+                Thread.sleep(4_000)
+                runCatching { DatabaseKey.prepareFast(context, file, passphrase) { opens(file, it) } }
+            }
+        }
+
+        /** Opens the database in the background as soon as the app starts, so it's ready for the first screen. */
+        fun warmUp(context: Context) {
+            kotlin.concurrent.thread(name = "db-warm-up") {
+                runCatching { get(context).openHelper.writableDatabase }
+            }
         }
 
         @Volatile private var instance: NeatlyDatabase? = null

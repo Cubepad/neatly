@@ -121,6 +121,8 @@ fun SwipeableNote(
         onDismiss = dismissHandler,
         backgroundContent = {
             val direction = state.dismissDirection
+            // Nothing to show (or set up) until a card is actually being swiped.
+            if (direction == SwipeToDismissBoxValue.Settled) return@SwipeToDismissBox
             val armed = state.targetValue != SwipeToDismissBoxValue.Settled
             val action = if (direction == SwipeToDismissBoxValue.StartToEnd) swipeRight else swipeLeft
             val visual = if (direction == SwipeToDismissBoxValue.StartToEnd) right else left

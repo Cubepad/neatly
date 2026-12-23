@@ -24,10 +24,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 /** Which slice of notes the home screen is showing. */
@@ -119,8 +122,8 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     /** App lock: true while Neatly is waiting for you to confirm it's you. */
     val appLocked = MutableStateFlow(settingsStore.settings.value.appLock)
 
-    /** Cards that already played their entrance animation, so returning home doesn't replay it. */
-    val seenCards: MutableSet<Any> = mutableSetOf()
+    /** Plays the cards' entrance once, when the app opens. */
+    val entrance = com.example.neatly.ui.components.Entrance()
 
     private val _section = MutableStateFlow<Section>(Section.Notes)
     val section = _section.asStateFlow()
@@ -156,7 +159,7 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
             trash = list.count { it.isTrashed },
             byLabel = live.flatMap { it.labelIds }.groupingBy { it }.eachCount(),
         )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, Counts())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, Counts())
 
     // Which notes were opened today, so the home screen can say "3 viewed today".
     private val viewPrefs = app.getSharedPreferences("neatly_views", android.content.Context.MODE_PRIVATE)
@@ -191,7 +194,7 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
             nextReminder = withReminders.firstOrNull { it.reminderAt!! >= now },
             upcoming = withReminders.filter { it.reminderAt!! >= now - 86_400_000L }.take(8),
         )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, Glance())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, Glance())
 
     private val filters = combine(_section, _query, _type) { a, b, c -> Triple(a, b, c) }
 
@@ -239,8 +242,11 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeState())
 
     init {
-        ReminderScheduler.ensureChannel(app)
-        viewModelScope.launch {
+        // Housekeeping waits until the notes are on screen and the app has settled.
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.neatly.data.UserTemplates.load(app)
+            ReminderScheduler.ensureChannel(app)
+            delay(4_000)
             com.example.neatly.data.NotesRepository.trashDays = settings.value.trashDays.toLong()
             repository.purgeOldTrash()
             repository.cleanupImages()
@@ -332,7 +338,7 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    val userTemplates = com.example.neatly.data.UserTemplates.all.also { com.example.neatly.data.UserTemplates.load(getApplication()) }
+    val userTemplates = com.example.neatly.data.UserTemplates.all
 
     fun saveAsTemplate(name: String, note: Note) {
         runCatching { com.example.neatly.data.UserTemplates.add(getApplication(), name, note) }

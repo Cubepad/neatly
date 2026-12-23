@@ -5,6 +5,7 @@ build/
 .externalNativeBuild/
 .cxx/
 captures/
+/app/release/
 *.apk
 *.aab
 *.ap_

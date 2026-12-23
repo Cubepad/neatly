@@ -115,7 +115,12 @@ private val ToolbarWidth: androidx.compose.ui.unit.Dp
 fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
     val vm: EditorViewModel = viewModel(
         key = "editor-${screen.sessionKey}",
-        factory = viewModelFactory { initializer { EditorViewModel(app.repository, screen.noteId, screen.initial) } },
+        factory = viewModelFactory {
+            initializer {
+                val cached = app.allNotes.value?.firstOrNull { it.id == screen.noteId && !it.isLocked }
+                EditorViewModel(app.repository, screen.noteId, screen.initial, cached)
+            }
+        },
     )
     val note by vm.note.collectAsStateWithLifecycle()
     val loaded by vm.loaded.collectAsStateWithLifecycle()
@@ -156,7 +161,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
         if (v.text != note.content) vm.setContent(v.text)
     }
     // ---- Links between notes -------------------------------------------------------------------
-    val allNotes by remember { app.repository.allNotes }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allNotes = app.allNotes.collectAsStateWithLifecycle().value.orEmpty()
     val linkable = remember(allNotes, note.id) { allNotes.filter { !it.isTrashed && !it.isLocked && it.title.isNotBlank() && it.id != note.id } }
     val backlinks = remember(allNotes, note.title, note.id) {
         val t = note.title.trim()

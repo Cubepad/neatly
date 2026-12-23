@@ -80,6 +80,9 @@ class MainActivity : FragmentActivity() {
     /** Launcher shortcuts, share-to-Neatly and reminder notifications all land here. */
     private fun handleIntent(intent: Intent?) {
         intent ?: return
+        // Reopening from the recents list hands over the original share again; it's already a note.
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (fromRecents && intent.action in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return
         val openId = intent.getLongExtra(EXTRA_OPEN_NOTE, -1L)
         // Only the few known start actions are accepted; anything else is ignored.
         val start = intent.getStringExtra(EXTRA_START)?.takeIf {

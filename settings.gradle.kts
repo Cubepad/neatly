@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Neatly"
 include(":app")
+include(":baselineprofile")

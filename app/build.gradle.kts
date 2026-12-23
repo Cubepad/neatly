@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.baselineprofile)
 }
 
 android {
@@ -54,6 +55,18 @@ kotlin {
     }
 }
 
+// The baseline profile plugin adds release-like build types for recording the profile. They get their
+// own app id, so recording never replaces or clears the app you actually use.
+androidComponents {
+    finalizeDsl { dsl ->
+        dsl.buildTypes.matching { it.name == "nonMinifiedRelease" || it.name == "benchmarkRelease" }.configureEach {
+            applicationIdSuffix = ".profile"
+        }
+        // The profile needs real names, so no shrinking while recording.
+        dsl.buildTypes.matching { it.name == "nonMinifiedRelease" }.configureEach { optimization.enable = false }
+    }
+}
+
 ksp {
     arg("room.generateKotlin", "true")
 }
@@ -80,6 +93,8 @@ dependencies {
     implementation(libs.androidx.work)
     implementation(libs.androidx.glance)
     implementation(libs.androidx.glance.material3)
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(project(":baselineprofile"))
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

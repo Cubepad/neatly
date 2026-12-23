@@ -211,15 +211,37 @@ object RichText {
             })
         }
 
+    /**
+     * [render] for a card that shows at most [lines] lines: only the part that can be seen is
+     * parsed, so a very long note costs no more than a short one.
+     */
+    fun preview(text: String, lines: Int, c: RichColors, headingFont: FontFamily?): AnnotatedString =
+        render(previewSource(text, lines), c, headingFont)
+
+    /** Slightly more text than fits in [lines] lines, so the card still ends with an ellipsis. */
+    internal fun previewSource(text: String, lines: Int): String {
+        val start = text.indexOfFirst { !it.isWhitespace() }
+        if (start < 0) return ""
+        val limit = minOf(text.length, start + (lines + 1) * 200)
+        var end = start
+        var seen = 0
+        while (end < limit) {
+            if (text[end] == '\n' && ++seen > lines) break
+            end++
+        }
+        return text.substring(start, end).trimEnd()
+    }
+
     /** For cards and anywhere read-only: markers removed, styles applied. */
     fun render(text: String, c: RichColors, headingFont: FontFamily?): AnnotatedString {
         val p = parse(text)
-        val hiddenSet = HashSet<Int>().apply { p.hidden.forEach { r -> r.forEach { add(it) } } }
+        val hidden = BooleanArray(text.length)
+        p.hidden.forEach { r -> for (i in r) if (i in text.indices) hidden[i] = true }
         val map = IntArray(text.length + 1)
         val sb = StringBuilder()
         for (i in text.indices) {
             map[i] = sb.length
-            if (i !in hiddenSet) sb.append(p.swaps[i] ?: text[i])
+            if (!hidden[i]) sb.append(p.swaps[i] ?: text[i])
         }
         map[text.length] = sb.length
         return buildAnnotatedString {
@@ -292,14 +314,19 @@ object RichText {
     /** Web links in the text as openable addresses ("https://" added when missing), in order, without duplicates. */
     fun links(text: String): List<String> = linkSpans(text).map { it.second }.distinct()
 
+    /** The first link, without searching the rest of the note. */
+    fun firstLink(text: String): String? = linkSequence(text).firstOrNull()?.second
+
     /** Each link's place in [text] and the address it opens. */
-    fun linkSpans(text: String): List<Pair<IntRange, String>> =
+    fun linkSpans(text: String): List<Pair<IntRange, String>> = linkSequence(text).toList()
+
+    private fun linkSequence(text: String): Sequence<Pair<IntRange, String>> =
         link.findAll(text).mapNotNull { m ->
             val raw = m.value.trimEnd('.', ',', '!', '?', ';', ':', '\'', '"')
             if (raw.isEmpty()) return@mapNotNull null
             val url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
             (m.range.first until m.range.first + raw.length) to url
-        }.toList()
+        }
 
     private val email = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
     private val phone = Regex("""(?<![\w/])\+?\d[\d\s().-]{7,}\d(?![\w/])""")
@@ -311,8 +338,9 @@ object RichText {
     /** Plain text with all markers removed, for notifications, sharing and word counts. */
     fun strip(text: String): String {
         val p = parse(text)
-        val hidden = HashSet<Int>().apply { p.hidden.forEach { r -> r.forEach { add(it) } } }
-        return buildString { text.forEachIndexed { i, ch -> if (i !in hidden) append(p.swaps[i] ?: ch) } }
+        val hidden = BooleanArray(text.length)
+        p.hidden.forEach { r -> for (i in r) if (i in text.indices) hidden[i] = true }
+        return buildString { text.forEachIndexed { i, ch -> if (!hidden[i]) append(p.swaps[i] ?: ch) } }
     }
 
     /** Which formats are active at the cursor, so the toolbar can light up. */

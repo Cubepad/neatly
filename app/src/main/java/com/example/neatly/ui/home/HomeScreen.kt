@@ -94,6 +94,8 @@ fun HomeScreen(vm: NeatlyViewModel, onOpenDrawer: () -> Unit, showMenuButton: Bo
     val counts by vm.counts.collectAsStateWithLifecycle()
     val glance by vm.glance.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
+    // Tells Android when the notes are really on screen, so it can measure (and optimise) startup.
+    androidx.activity.compose.ReportDrawnWhen { !home.loading }
     val labelMap = remember(labels) { labels.associateBy { it.id } }
     val haptics = rememberHaptics()
     val context = LocalContext.current
@@ -142,7 +144,7 @@ fun HomeScreen(vm: NeatlyViewModel, onOpenDrawer: () -> Unit, showMenuButton: Bo
         if (firstSectionRun) firstSectionRun = false else gridState.scrollToItem(0)
     }
 
-    val selectedNotes = home.all.filter { it.id in selection }
+    val selectedNotes = remember(home, selection) { if (selection.isEmpty()) emptyList() else home.all.filter { it.id in selection } }
     val canCreate = section != Section.Archive && section != Section.Trash && !(inVault && !vaultOpen)
 
     Box(
@@ -184,7 +186,7 @@ fun HomeScreen(vm: NeatlyViewModel, onOpenDrawer: () -> Unit, showMenuButton: Bo
                 }
             },
         ) { padding ->
-            val seen = vm.seenCards
+            val entrance = vm.entrance
             LazyVerticalStaggeredGrid(
                 columns = if (settings.layout == NotesLayout.Grid) StaggeredGridCells.Adaptive(160.dp) else StaggeredGridCells.Fixed(1),
                 state = gridState,
@@ -258,7 +260,10 @@ fun HomeScreen(vm: NeatlyViewModel, onOpenDrawer: () -> Unit, showMenuButton: Bo
 
                 if (home.loading) {
                     item(key = "loading", span = StaggeredGridItemSpan.FullLine) {
-                        Box(Modifier.fillMaxWidth().padding(64.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
+                        // Notes normally arrive within a blink; only show a spinner if they really take a while.
+                        var slow by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) { kotlinx.coroutines.delay(500); slow = true }
+                        if (slow) Box(Modifier.fillMaxWidth().padding(64.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
                     }
                 } else if (home.isEmpty && !(inVault && !vaultOpen)) {
                     item(key = "empty-$section-${query.isNotBlank()}-$type", span = StaggeredGridItemSpan.FullLine) {
@@ -282,7 +287,7 @@ fun HomeScreen(vm: NeatlyViewModel, onOpenDrawer: () -> Unit, showMenuButton: Bo
                                     placementSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
                                     fadeOutSpec = tween(150),
                                 )
-                                .enterAnimation(note.id, index, seen),
+                                .enterAnimation(note.id, index, entrance),
                         ) {
                             NoteCard(
                                 note = note,
@@ -644,8 +649,7 @@ private fun GlanceTile(t: GlanceData, index: Int, count: Int, vertical: Boolean,
     val bs by animateDpAsState(corner(if (vertical) last else first), spring(dampingRatio = 0.6f), label = "bs")
     val be by animateDpAsState(corner(last), spring(dampingRatio = 0.6f), label = "be")
     val shape = RoundedCornerShape(topStart = ts, topEnd = te, bottomStart = bs, bottomEnd = be)
-    val spin = rememberInfiniteTransition(label = "spin")
-    val rotation by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(24_000, easing = LinearEasing)), label = "r")
+    val rotation = rememberSettlingRotation()
     val badgeShape = t.shape.toShape()
 
     val value: @Composable () -> Unit = {
@@ -669,7 +673,7 @@ private fun GlanceTile(t: GlanceData, index: Int, count: Int, vertical: Boolean,
     }
     val badge: @Composable () -> Unit = {
         Box(contentAlignment = Alignment.Center) {
-            Box(Modifier.size(38.dp).graphicsLayer { rotationZ = rotation }.clip(badgeShape).background(t.badge))
+            Box(Modifier.size(38.dp).graphicsLayer { rotationZ = rotation() }.clip(badgeShape).background(t.badge))
             Icon(t.icon, null, tint = t.onBadge, modifier = Modifier.size(18.dp))
         }
     }
@@ -892,7 +896,7 @@ private fun PinnedCarousel(notes: List<Note>, onOpen: (Note) -> Unit, onLongPres
                         if (note.isChecklist) {
                             val open = note.items.filter { !it.checked && it.text.isNotBlank() }
                             AnnotatedString(if (open.isEmpty()) "All done ✓" else open.take(4).joinToString("\n") { "○  ${it.text}" })
-                        } else RichText.render(note.content.trim(), rich, null)
+                        } else RichText.preview(note.content, 5, rich, null)
                     }
                     Text(preview, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
                 }
@@ -1069,12 +1073,11 @@ private fun VaultPanel(unlocked: Boolean, count: Int, onUnlock: () -> Unit, onLo
         }
         return
     }
-    val spin = rememberInfiniteTransition(label = "vault")
-    val rot by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(20_000, easing = LinearEasing)), label = "r")
+    val rot = rememberSettlingRotation()
     Column(Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(contentAlignment = Alignment.Center) {
             val shape = MaterialShapes.Cookie12Sided.toShape()
-            Box(Modifier.size(150.dp).graphicsLayer { rotationZ = rot }.clip(shape).background(MaterialTheme.colorScheme.primaryContainer))
+            Box(Modifier.size(150.dp).graphicsLayer { rotationZ = rot() }.clip(shape).background(MaterialTheme.colorScheme.primaryContainer))
             Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(56.dp))
         }
         Spacer(Modifier.height(24.dp))

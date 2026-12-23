@@ -110,22 +110,37 @@ fun AnnotatedString.withHighlight(query: String, color: Color): AnnotatedString 
     }
 }
 
-/** Notes fade and float up into place the first time they appear. */
+/**
+ * The short entrance the first screenful of notes makes when the app opens. Notes you scroll to
+ * later are simply there: making each one wait and fade in made scrolling feel slow.
+ */
+class Entrance {
+    private var openedAt = 0L
+    private val seen = mutableSetOf<Any>()
+
+    fun plays(key: Any): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (openedAt == 0L) openedAt = now
+        return now - openedAt < 400 && seen.add(key)
+    }
+}
+
+/** Notes fade and float up into place when the app opens. */
 @Composable
-fun Modifier.enterAnimation(key: Any, index: Int, seen: MutableSet<Any>): Modifier {
-    val first = remember(key) { key !in seen }
-    val progress = remember(key) { Animatable(if (first) 0f else 1f) }
+fun Modifier.enterAnimation(key: Any, index: Int, entrance: Entrance): Modifier {
+    val first = remember(key) { entrance.plays(key) }
+    if (!first) return this
+    val progress = remember(key) { Animatable(0f) }
     LaunchedEffect(key) {
-        if (first) {
-            seen += key
-            delay((index.coerceAtMost(10) * 40L))
-            progress.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow))
+        if (progress.value == 0f) {
+            delay(index.coerceAtMost(6) * 20L)
+            progress.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium))
         }
     }
     return graphicsLayer {
         val p = progress.value
         alpha = p.coerceIn(0f, 1f)
-        translationY = (1f - p) * 48.dp.toPx()
+        translationY = (1f - p) * 24.dp.toPx()
         val sc = 0.92f + 0.08f * p
         scaleX = sc; scaleY = sc
     }
@@ -244,7 +259,7 @@ fun NoteCard(
                 if (note.isChecklist) {
                     ChecklistPreview(note, query, highlightColor, selectionMode, compact, onToggleItem)
                 } else if (note.content.isNotBlank()) {
-                    val rendered = remember(note.content, rich) { RichText.render(note.content.trim(), rich, BricolageTitle) }
+                    val rendered = remember(note.content, previewLines, rich) { RichText.preview(note.content, previewLines, rich, BricolageTitle) }
                     Text(
                         rendered.withHighlight(query, highlightColor),
                         style = MaterialTheme.typography.bodyMedium,
@@ -294,12 +309,14 @@ private fun ChecklistPreview(
     compact: Boolean,
     onToggleItem: (String) -> Unit,
 ) {
-    val items = note.items.filter { it.text.isNotBlank() }
+    val items = remember(note.items) { note.items.filter { it.text.isNotBlank() } }
     if (items.isEmpty()) return
-    val done = items.count { it.checked }
+    val done = remember(items) { items.count { it.checked } }
     // Same order as the editor: open groups (with their sub-items) first, then completed ones.
-    val groups = items.groups()
-    val shown = (groups.filterNot { it.root.checked } + groups.filter { it.root.checked }).flatMap { it.all }.take(if (compact) 3 else 5)
+    val shown = remember(items, compact) {
+        val groups = items.groups()
+        (groups.filterNot { it.root.checked } + groups.filter { it.root.checked }).flatMap { it.all }.take(if (compact) 3 else 5)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         shown.forEach { item ->
             Row(
@@ -350,6 +367,8 @@ private fun ChecklistPreview(
         Row(verticalAlignment = Alignment.CenterVertically) {
             LinearWavyProgressIndicator(
                 progress = { progress },
+                // The wave holds still: moving it on every card redrew the whole list all the time.
+                waveSpeed = 0.dp,
                 modifier = Modifier.weight(1f).height(10.dp),
             )
             Text(
@@ -366,7 +385,7 @@ private fun ChecklistPreview(
 fun NoteMetaRow(note: Note, labels: Map<Long, Label>) {
     val now = remember { System.currentTimeMillis() }
     val noteLabels = note.labelIds.mapNotNull { labels[it] }
-    val firstLink = remember(note.content) { if (note.isChecklist) null else RichText.links(note.content).firstOrNull() }
+    val firstLink = remember(note.content) { if (note.isChecklist) null else RichText.firstLink(note.content) }
     val hasMeta = noteLabels.isNotEmpty() || note.reminderAt != null || note.isTrashed || firstLink != null
     if (!hasMeta) return
     FlowRow(

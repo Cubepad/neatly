@@ -27,13 +27,15 @@ import java.util.concurrent.TimeUnit
 data class EncryptedImage(val name: String)
 
 /**
- * Keeps note photos in private app storage, encrypted with AES-256-GCM. Regular photos use an
- * app Keystore key; photos in locked notes are re-encrypted with the vault key, so they can't
- * be viewed without unlocking.
+ * Keeps note photos in private app storage, encrypted with AES-256-GCM. Regular photos use the
+ * app's photo key (see [Crypto.photoKey]); photos in locked notes are re-encrypted with the vault
+ * key, so they can't be viewed without unlocking.
  */
 object ImageStore {
     private const val MAX_SIDE = 2048
-    private val MAGIC_APP = "NTA1".toByteArray()
+    /** Photos saved by older versions, encrypted directly with the (slow) Keystore key. */
+    private val MAGIC_KEYSTORE = "NTA1".toByteArray()
+    private val MAGIC_APP = "NTA2".toByteArray()
     private val MAGIC_VAULT = "NTV1".toByteArray()
     private val AAD = "neatly-image-v1".toByteArray()
 
@@ -52,7 +54,7 @@ object ImageStore {
     private fun magicOf(bytes: ByteArray): ByteArray? = if (bytes.size >= 4) bytes.copyOfRange(0, 4) else null
 
     private fun write(context: Context, name: String, plain: ByteArray, vault: Boolean) {
-        val body = if (vault) Vault.encryptBytes(plain, AAD) else Crypto.encrypt(Crypto.appKey(Crypto.FILE_ALIAS), plain, AAD)
+        val body = if (vault) Vault.encryptBytes(plain, AAD) else Crypto.encrypt(Crypto.photoKey(context), plain, AAD)
         val tmp = File(dir(context), "$name.tmp")
         tmp.outputStream().use { it.write(if (vault) MAGIC_VAULT else MAGIC_APP); it.write(body) }
         check(tmp.renameTo(file(context, name)) || run { file(context, name).delete(); tmp.renameTo(file(context, name)) })
@@ -62,15 +64,22 @@ object ImageStore {
     fun read(context: Context, name: String): ByteArray {
         val raw = file(context, name).readBytes()
         return when {
-            magicOf(raw).contentEquals(MAGIC_APP) -> Crypto.decrypt(Crypto.appKey(Crypto.FILE_ALIAS), raw.copyOfRange(4, raw.size), AAD)
+            magicOf(raw).contentEquals(MAGIC_APP) -> Crypto.decrypt(Crypto.photoKey(context), raw.copyOfRange(4, raw.size), AAD)
+            magicOf(raw).contentEquals(MAGIC_KEYSTORE) -> Crypto.decrypt(Crypto.appKey(Crypto.FILE_ALIAS), raw.copyOfRange(4, raw.size), AAD)
             magicOf(raw).contentEquals(MAGIC_VAULT) -> Vault.decryptBytes(raw.copyOfRange(4, raw.size), AAD)
             else -> raw // legacy, pre-encryption file (encrypted on next start)
         }
     }
 
-    private fun isVault(context: Context, name: String): Boolean = runCatching {
-        file(context, name).inputStream().use { val h = ByteArray(4); it.read(h) == 4 && h.contentEquals(MAGIC_VAULT) }
-    }.getOrDefault(false)
+    /** The first bytes of a stored photo, which say how it's encrypted. */
+    private fun header(f: File): ByteArray? = runCatching {
+        f.inputStream().use { val h = ByteArray(4); if (it.read(h) == 4) h else null }
+    }.getOrNull()
+
+    private fun isVault(context: Context, name: String): Boolean = header(file(context, name)).contentEquals(MAGIC_VAULT)
+
+    /** Held while a photo is re-encrypted, so the background upgrade can't undo a note being locked. */
+    private val rewriteLock = Any()
 
     private fun compress(source: ImageDecoder.Source): ByteArray {
         var hasAlpha = false
@@ -153,7 +162,9 @@ object ImageStore {
     suspend fun moveTo(context: Context, names: List<String>, vault: Boolean) = withContext(Dispatchers.IO) {
         names.forEach { name ->
             runCatching {
-                if (isVault(context, name) != vault) write(context, name, read(context, name), vault)
+                synchronized(rewriteLock) {
+                    if (isVault(context, name) != vault) write(context, name, read(context, name), vault)
+                }
             }
         }
     }
@@ -166,14 +177,18 @@ object ImageStore {
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", out)
     }
 
-    /** Encrypts any photos saved before encryption existed. */
-    suspend fun encryptLegacy(context: Context) = withContext(Dispatchers.IO) {
+    /** Brings photos saved by older versions (unencrypted, or on the slow key) up to date, once each. */
+    suspend fun upgradeEncryption(context: Context) = withContext(Dispatchers.IO) {
         dir(context).listFiles()?.forEach { f ->
             if (f.name.endsWith(".tmp") || f.length() == 0L) return@forEach
             runCatching {
-                val raw = f.readBytes()
-                val m = magicOf(raw)
-                if (!m.contentEquals(MAGIC_APP) && !m.contentEquals(MAGIC_VAULT)) write(context, f.name, raw, vault = false)
+                synchronized(rewriteLock) {
+                    val m = header(f) ?: return@synchronized
+                    val upToDate = m.contentEquals(MAGIC_APP) || m.contentEquals(MAGIC_VAULT)
+                    // A new unencrypted file is a photo the camera is still writing; it's sealed when that's done.
+                    val beingWritten = !m.contentEquals(MAGIC_KEYSTORE) && f.lastModified() > System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(30)
+                    if (!upToDate && !beingWritten) write(context, f.name, read(context, f.name), vault = false)
+                }
             }
         }
     }

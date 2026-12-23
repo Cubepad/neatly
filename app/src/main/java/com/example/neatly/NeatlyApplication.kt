@@ -10,6 +10,8 @@ import com.example.neatly.data.EncryptedImageKeyer
 class NeatlyApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        com.example.neatly.data.NeatlyDatabase.warmUp(this)
+        com.example.neatly.ui.components.ImageRatios.load(this)
         com.example.neatly.data.AutoBackup.load(this)
     }
 

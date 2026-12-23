@@ -131,6 +131,17 @@ fun highlight(text: String, query: String, color: Color): AnnotatedString {
     }
 }
 
+/**
+ * One slow turn that settles, for the decorative badges. They used to spin forever, which kept the
+ * screen redrawing (and the battery draining) even when nothing was happening.
+ */
+@Composable
+fun rememberSettlingRotation(): () -> Float {
+    val angle = remember { androidx.compose.animation.core.Animatable(-90f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { angle.animateTo(0f, tween(1_400, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    return { angle.value }
+}
+
 val StrikeThrough = SpanStyle(textDecoration = TextDecoration.LineThrough)
 
 fun relativeTime(time: Long, now: Long = System.currentTimeMillis()): String {

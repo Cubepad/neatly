@@ -4,12 +4,16 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * AES-256-GCM helpers backed by the Android Keystore. Keystore keys never leave secure hardware
@@ -24,7 +28,7 @@ object Crypto {
     /** Key that protects the database passphrase. */
     const val DB_ALIAS = "neatly_db_wrap"
 
-    /** Key that encrypts photo files. */
+    /** Key that protects the photo key (and encrypts photos saved by older versions, and templates). */
     const val FILE_ALIAS = "neatly_files"
 
     private val keyStore: KeyStore by lazy { KeyStore.getInstance(KEYSTORE).apply { load(null) } }
@@ -60,6 +64,26 @@ object Crypto {
         return cipher.doFinal(data, IV_LEN, data.size - IV_LEN)
     }
 
+    private const val PREF_PHOTO_KEY = "photo_key"
+    @Volatile private var photoKey: SecretKey? = null
+
+    /**
+     * The key that encrypts photo files. Keystore keys work inside secure hardware, which is slow
+     * for megabytes of photo, so photos use a random key held in memory while the app runs; on disk
+     * that key only exists wrapped by the Keystore (the same arrangement as the database passphrase).
+     */
+    fun photoKey(context: Context): SecretKey = photoKey ?: synchronized(this) {
+        photoKey ?: run {
+            val prefs = securePrefs(context)
+            val stored = prefs.getString(PREF_PHOTO_KEY, null)
+            val raw = if (stored != null) decrypt(appKey(FILE_ALIAS), unb64(stored)) else randomBytes(32).also {
+                // Must be safely on disk before anything is encrypted with it.
+                check(prefs.edit().putString(PREF_PHOTO_KEY, b64(encrypt(appKey(FILE_ALIAS), it))).commit()) { "Couldn't store the photo key" }
+            }
+            SecretKeySpec(raw, "AES").also { photoKey = it }
+        }
+    }
+
     fun randomBytes(n: Int) = ByteArray(n).also { SecureRandom().nextBytes(it) }
 
     fun b64(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -86,6 +110,48 @@ object DatabaseKey {
 
     /** Throws away the stored passphrase (used only when it can no longer be unwrapped). */
     fun reset(context: Context) {
-        Crypto.securePrefs(context).edit().remove(PREF).commit()
+        Crypto.securePrefs(context).edit().remove(PREF).remove(PREF_RAW).remove(PREF_SALT).commit()
+    }
+
+    // ---- Fast key ---------------------------------------------------------------------------
+    //
+    // SQLCipher stretches a passphrase with 256,000 rounds of PBKDF2 every time it opens a
+    // connection. That protects weak, human-chosen passwords; ours is already 256 random bits, so
+    // all it did was make opening the app slow. The stretched key is worked out once and kept,
+    // wrapped by the same Keystore key as the passphrase. The database file itself doesn't change.
+
+    private const val PREF_RAW = "db_raw_key"
+    private const val PREF_SALT = "db_raw_salt"
+    private const val SALT_LEN = 16
+    private const val ROUNDS = 256_000 // SQLCipher 4 default
+
+    /** SQLCipher keeps the salt in the first 16 bytes of the file. */
+    private fun saltOf(db: File): ByteArray? = runCatching {
+        db.inputStream().use { input -> ByteArray(SALT_LEN).takeIf { input.read(it) == SALT_LEN } }
+    }.getOrNull()
+
+    /** The key ready to use, or null if it hasn't been worked out for this database file yet. */
+    fun fast(context: Context, db: File): String? = runCatching {
+        val prefs = Crypto.securePrefs(context)
+        val salt = saltOf(db) ?: return null
+        if (prefs.getString(PREF_SALT, null) != Crypto.b64(salt)) return null
+        val wrapped = prefs.getString(PREF_RAW, null) ?: return null
+        String(Crypto.decrypt(Crypto.appKey(Crypto.DB_ALIAS), Crypto.unb64(wrapped), salt), Charsets.US_ASCII)
+    }.getOrNull()
+
+    /** Works out the fast key and keeps it only if [works] says it really opens the database. */
+    fun prepareFast(context: Context, db: File, passphrase: String, works: (String) -> Boolean) {
+        val salt = saltOf(db) ?: return
+        val raw = derive(passphrase, salt)
+        if (!works(raw)) return
+        val wrapped = Crypto.encrypt(Crypto.appKey(Crypto.DB_ALIAS), raw.toByteArray(Charsets.US_ASCII), salt)
+        Crypto.securePrefs(context).edit().putString(PREF_RAW, Crypto.b64(wrapped)).putString(PREF_SALT, Crypto.b64(salt)).commit()
+    }
+
+    /** The same key SQLCipher derives from [passphrase], in its raw-key form: x'64 hex digits'. */
+    internal fun derive(passphrase: String, salt: ByteArray): String {
+        val spec = PBEKeySpec(passphrase.toCharArray(), salt, ROUNDS, 256)
+        val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).encoded
+        return "x'" + key.joinToString("") { "%02x".format(it) } + "'"
     }
 }

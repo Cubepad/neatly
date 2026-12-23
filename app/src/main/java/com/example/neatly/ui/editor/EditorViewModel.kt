@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -24,19 +26,21 @@ class EditorViewModel(
     val repository: NotesRepository,
     private val noteId: Long,
     initial: Note?,
+    /** The note as the list already has it, so it's on screen from the very first frame. */
+    cached: Note? = null,
 ) : ViewModel() {
 
-    private val _note = MutableStateFlow(initial ?: Note())
+    private val _note = MutableStateFlow(initial ?: cached ?: Note())
     val note: StateFlow<Note> = _note.asStateFlow()
 
     /** Bumped whenever the text changes from somewhere other than typing (undo, dictation…). */
     private val _revision = MutableStateFlow(0)
     val revision = _revision.asStateFlow()
 
-    private val _loaded = MutableStateFlow(noteId == 0L)
+    private val _loaded = MutableStateFlow(noteId == 0L || cached != null)
     val loaded = _loaded.asStateFlow()
 
-    private val _saved = MutableStateFlow(true)
+    private val _saved = MutableStateFlow(initial == null || initial.isBlank)
     val saved = _saved.asStateFlow()
 
     /** Item to focus after it's been added (e.g. pressing enter on a checklist row). */
@@ -52,16 +56,26 @@ class EditorViewModel(
     private var lastHistoryPush = 0L
 
     private var saveJob: Job? = null
+    private val saving = Mutex()
 
     /** The note as it was when this editing session started, kept for version history. */
-    private var original: Note? = null
+    private var original: Note? = cached
     private var dirty = initial != null && !initial.isBlank
 
     init {
+        // A note that starts with content (shared text, photos, a template) is saved straight away, so
+        // it isn't lost if the app is closed before anything is typed.
+        if (dirty) saveJob = viewModelScope.launch { persist() }
         if (noteId != 0L) {
             viewModelScope.launch {
-                repository.get(noteId)?.let { _note.value = it; original = it }
-                _revision.value++
+                val stored = repository.get(noteId)
+                // Usually identical to the cached copy. If you've already started typing, keep that.
+                if (stored != null && (cached == null || (stored != cached && _note.value === cached))) {
+                    _note.value = stored
+                    original = stored
+                    if (cached != null) _revision.value++
+                }
+                if (cached == null) _revision.value++
                 _loaded.value = true
             }
         }
@@ -119,7 +133,13 @@ class EditorViewModel(
         }
     }
 
-    private suspend fun persist() {
+    /**
+     * One save at a time, and never abandoned halfway: a new note only gets its id once it's been
+     * saved, so a save cut short by more typing could otherwise store the note twice.
+     */
+    private suspend fun persist() = saving.withLock { withContext(NonCancellable) { write() } }
+
+    private suspend fun write() {
         val n = _note.value
         if (n.isBlank && n.id == 0L) return
         if (n.isSealedShut) return // can't edit what we can't read
@@ -133,9 +153,13 @@ class EditorViewModel(
         } catch (e: com.example.neatly.security.VaultLockedException) {
             return // vault locked mid-edit: keep the last saved version
         }
-        if (n.id == 0L) _note.value = _note.value.copy(id = id)
-        dirty = false
-        _saved.value = true
+        val latest = _note.value
+        if (n.id == 0L) _note.value = latest.copy(id = id)
+        // Anything typed while this was saving still needs its own save (already scheduled).
+        if (latest === n) {
+            dirty = false
+            _saved.value = true
+        }
     }
 
     // ---- Text ----------------------------------------------------------------------------
@@ -325,6 +349,7 @@ class EditorViewModel(
 
     suspend fun close(): Note? = withContext(NonCancellable) {
         saveJob?.cancel()
+        saving.withLock { } // let a save in progress finish, so a new note has its id
         val n = _note.value
         original?.let { o -> if (!n.isLocked && changedSinceOpen(n)) repository.addVersion(o) }
         when {
