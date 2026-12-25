@@ -69,7 +69,7 @@ If you use a keyboard with your phone or tablet:
 Neatly needs Android 13 or later. There's no ready-made download yet, so for now you install it from the source code:
 
 1. Install [Android Studio](https://developer.android.com/studio).
-2. Choose **Clone Repository** and enter `https://github.com/Cubepad/neatly-android.git`.
+2. Choose **Clone Repository** and enter `https://github.com/Cubepad/neatly.git`.
 3. Connect your phone with USB debugging turned on, then press **Run**.
 
 Prefer the command line? With your phone connected, run this in the project folder:
