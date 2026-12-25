@@ -3,22 +3,20 @@ package com.example.neatly.data
 import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
-import androidx.room.Delete
 import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.TypeConverters
 import androidx.room.Update
-import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import com.example.neatly.security.DatabaseKey
 
 @Dao
-interface NoteDao {
+interface NoteDao : DeletionQueries {
     @Query("SELECT * FROM notes ORDER BY isPinned DESC, updatedAt DESC")
     fun observeAll(): Flow<List<Note>>
 
@@ -28,47 +26,129 @@ interface NoteDao {
     @Query("SELECT * FROM notes")
     suspend fun getAll(): List<Note>
 
-    @Upsert
-    suspend fun upsert(note: Note): Long
+    // ---- Writing. Use these: they look after syncId, changedAt and deletion records. --------
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(notes: List<Note>)
+    /** Saves a note and returns its id. A new note always gets a new syncId, even if it's a copy. */
+    @Transaction
+    suspend fun save(note: Note): Long {
+        if (note.id == 0L) return insertRow(note.copy(syncId = SyncId.new(), changedAt = System.currentTimeMillis()))
+        return insertOrUpdate(note)
+    }
+
+    /** Updates notes that still exist; any deleted in the meantime stay deleted. */
+    @Transaction
+    suspend fun update(notes: List<Note>) {
+        val rows = syncRows(notes.map { it.id }).associateBy { it.id }
+        updateRows(notes.mapNotNull { n -> rows[n.id]?.let { n.changed(it) } })
+    }
+
+    /** Puts notes back as they were (undo), including ones deleted for good since. */
+    @Transaction
+    suspend fun putBack(notes: List<Note>) = notes.forEach { insertOrUpdate(it) }
+
+    /** Adds a note from a backup under its own syncId, or a new one if that's missing or taken. */
+    @Transaction
+    suspend fun addFromBackup(note: Note): Long = insertRow(note.copy(id = 0).withFreeSyncId())
+
+    @Transaction
+    suspend fun deleteForever(ids: List<Long>, now: Long = System.currentTimeMillis()) {
+        recordDeleted(ids, now)
+        deleteRows(ids)
+    }
+
+    @Transaction
+    suspend fun emptyTrash() = deleteForever(trashedIds())
+
+    @Transaction
+    suspend fun purgeTrashedBefore(before: Long) = deleteForever(trashedIds(before))
+
+    // ---- Building blocks for the above ----------------------------------------------------
+
+    private suspend fun insertOrUpdate(note: Note): Long {
+        val row = syncRows(listOf(note.id)).firstOrNull()
+        if (row != null) updateRows(listOf(note.changed(row))) else insertRow(note.withFreeSyncId())
+        return note.id
+    }
+
+    private fun Note.changed(row: SyncRow) =
+        copy(syncId = row.syncId, changedAt = maxOf(System.currentTimeMillis(), row.changedAt + 1))
+
+    private suspend fun Note.withFreeSyncId(): Note {
+        val free = syncId.takeIf { it.isNotEmpty() && holderOf(it) == null } ?: SyncId.new()
+        return copy(syncId = free, changedAt = revive(free))
+    }
+
+    @Query("SELECT id, syncId, changedAt FROM notes WHERE id IN (:ids)")
+    suspend fun syncRows(ids: List<Long>): List<SyncRow>
+
+    @Query("SELECT id FROM notes WHERE syncId = :syncId")
+    suspend fun holderOf(syncId: String): Long?
+
+    @Query("SELECT id FROM notes WHERE isTrashed = 1 AND (trashedAt < :before OR :before IS NULL)")
+    suspend fun trashedIds(before: Long? = null): List<Long>
+
+    @Insert
+    suspend fun insertRow(note: Note): Long
 
     @Update
-    suspend fun updateAll(notes: List<Note>)
+    suspend fun updateRows(notes: List<Note>)
 
-    @Delete
-    suspend fun deleteAll(notes: List<Note>)
+    @Query("DELETE FROM notes WHERE id IN (:ids)")
+    suspend fun deleteRows(ids: List<Long>)
 
-    @Query("DELETE FROM notes WHERE isTrashed = 1")
-    suspend fun emptyTrash()
-
-    @Query("DELETE FROM notes WHERE isTrashed = 1 AND trashedAt < :before")
-    suspend fun purgeTrashedBefore(before: Long)
+    @Query("INSERT OR REPLACE INTO deletions (syncId, kind, deletedAt) SELECT syncId, 'note', MAX(:now, changedAt + 1) FROM notes WHERE id IN (:ids)")
+    suspend fun recordDeleted(ids: List<Long>, now: Long)
 
     @Query("SELECT * FROM notes WHERE reminderAt IS NOT NULL AND reminderAt > :now AND isTrashed = 0")
     suspend fun upcomingReminders(now: Long): List<Note>
 }
 
 @Dao
-interface LabelDao {
+interface LabelDao : DeletionQueries {
     @Query("SELECT * FROM labels ORDER BY name COLLATE NOCASE")
     fun observeAll(): Flow<List<Label>>
 
     @Query("SELECT * FROM labels")
     suspend fun getAll(): List<Label>
 
-    @Upsert
-    suspend fun upsert(label: Label): Long
+    /** Saves a label and returns its id. A new label keeps its syncId (from a backup) if that's free. */
+    @Transaction
+    suspend fun save(label: Label): Long {
+        val row = if (label.id != 0L) syncRow(label.id) else null
+        if (row != null) {
+            updateRow(label.copy(syncId = row.syncId, changedAt = maxOf(System.currentTimeMillis(), row.changedAt + 1)))
+            return label.id
+        }
+        val free = label.syncId.takeIf { it.isNotEmpty() && holderOf(it) == null } ?: SyncId.new()
+        return insertRow(label.copy(syncId = free, changedAt = revive(free)))
+    }
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(labels: List<Label>)
+    @Transaction
+    suspend fun delete(label: Label, now: Long = System.currentTimeMillis()) {
+        recordDeleted(label.id, now)
+        deleteRow(label.id)
+    }
 
-    @Delete
-    suspend fun delete(label: Label)
+    @Query("SELECT id, syncId, changedAt FROM labels WHERE id = :id")
+    suspend fun syncRow(id: Long): SyncRow?
+
+    @Query("SELECT id FROM labels WHERE syncId = :syncId")
+    suspend fun holderOf(syncId: String): Long?
+
+    @Insert
+    suspend fun insertRow(label: Label): Long
+
+    @Update
+    suspend fun updateRow(label: Label)
+
+    @Query("DELETE FROM labels WHERE id = :id")
+    suspend fun deleteRow(id: Long)
+
+    @Query("INSERT OR REPLACE INTO deletions (syncId, kind, deletedAt) SELECT syncId, 'label', MAX(:now, changedAt + 1) FROM labels WHERE id = :id")
+    suspend fun recordDeleted(id: Long, now: Long)
 }
 
-@Database(entities = [Note::class, Label::class, LinkPreview::class, NoteVersion::class], version = 6, exportSchema = false)
+@Database(entities = [Note::class, Label::class, LinkPreview::class, NoteVersion::class, Deletion::class], version = 7, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class NeatlyDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
@@ -119,6 +199,19 @@ abstract class NeatlyDatabase : RoomDatabase() {
         private val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE notes ADD COLUMN pinOrder INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** v7: ids shared between devices, change times and records of deletions, ready for sync. */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `deletions` (`syncId` TEXT NOT NULL, `kind` TEXT NOT NULL, `deletedAt` INTEGER NOT NULL, PRIMARY KEY(`syncId`))")
+                for ((table, changed) in listOf("notes" to "updatedAt", "labels" to "createdAt")) {
+                    db.execSQL("ALTER TABLE $table ADD COLUMN syncId TEXT NOT NULL DEFAULT ''")
+                    db.execSQL("ALTER TABLE $table ADD COLUMN changedAt INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("UPDATE $table SET syncId = ${SyncId.SQL}, changedAt = $changed")
+                    db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_${table}_syncId` ON `$table` (`syncId`)")
+                }
             }
         }
 
@@ -195,10 +288,10 @@ abstract class NeatlyDatabase : RoomDatabase() {
             return room(context, key).also { if (key == passphrase) prepareFastKey(context, file, passphrase) }
         }
 
-        private fun room(context: Context, key: String): NeatlyDatabase =
-            Room.databaseBuilder(context.applicationContext, NeatlyDatabase::class.java, NAME)
+        internal fun room(context: Context, key: String, name: String = NAME): NeatlyDatabase =
+            Room.databaseBuilder(context.applicationContext, NeatlyDatabase::class.java, name)
                 .openHelperFactory(net.zetetic.database.sqlcipher.SupportOpenHelperFactory(key.toByteArray(Charsets.US_ASCII)))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
 
         /**

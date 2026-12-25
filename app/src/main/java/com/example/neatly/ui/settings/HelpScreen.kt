@@ -168,7 +168,7 @@ private val Topics = listOf(
             "Neatly keeps earlier versions of each note. Open ⋮ › Version history to look back and restore one.",
             "Undo and redo in a note work across your whole editing session.",
             "Settings › Your data can save your notes to a backup file and restore them, or export a single note as Markdown.",
-            "Turn on Automatic backups to save a password-protected copy every day or week to a folder you choose. Neatly keeps the newest 7. Restoring one asks for its password, and notes you already have aren't added twice.",
+            "Turn on Automatic backups to save a password-protected copy every day or week to a folder you choose. Neatly keeps the newest 7. Restoring one asks for its password, and notes you already have aren't added twice. If the backup has a newer edit of a note, the note is updated and its earlier text goes into Version history.",
             "Deleted notes stay in the trash for a while (you choose how long) before they're gone for good.",
         ),
     ),

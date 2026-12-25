@@ -14,9 +14,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-class NotesRepository(private val context: Context) {
+class NotesRepository(private val context: Context, private val open: () -> NeatlyDatabase = { NeatlyDatabase.get(context) }) {
     // Opened on first use (see NeatlyDatabase.warmUp), so creating a repository never blocks the UI.
-    private val db by lazy { NeatlyDatabase.get(context) }
+    private val db by lazy { open() }
     private val notes by lazy { db.noteDao() }
     private val labelDao by lazy { db.labelDao() }
     private val converters = Converters()
@@ -59,7 +59,7 @@ class NotesRepository(private val context: Context) {
     suspend fun get(id: Long): Note? = notes.get(id)?.let(::reveal)
 
     suspend fun save(note: Note): Long {
-        val id = notes.upsert(stored(note)).let { if (it == -1L || note.id != 0L) note.id else it }
+        val id = notes.save(stored(note))
         com.example.neatly.reminders.StickyNotes.refresh(context, note.copy(id = id))
         syncReminder(note.copy(id = id))
         com.example.neatly.widget.NeatlyWidgets.refresh(context)
@@ -67,7 +67,7 @@ class NotesRepository(private val context: Context) {
     }
 
     suspend fun update(updated: List<Note>) {
-        notes.updateAll(updated.map(::stored))
+        notes.update(updated.map(::stored))
         updated.forEach { com.example.neatly.reminders.StickyNotes.refresh(context, it) }
         updated.filter { it.isLocked }.map { it.id }.takeIf { it.isNotEmpty() }?.let { versions.deleteFor(it) }
         updated.forEach { syncReminder(it) }
@@ -75,7 +75,7 @@ class NotesRepository(private val context: Context) {
     }
 
     suspend fun restore(snapshot: List<Note>) {
-        notes.insertAll(snapshot.map(::stored))
+        notes.putBack(snapshot.map(::stored))
         snapshot.forEach { syncReminder(it) }
         com.example.neatly.widget.NeatlyWidgets.refresh(context)
     }
@@ -83,7 +83,7 @@ class NotesRepository(private val context: Context) {
     suspend fun deleteForever(toDelete: List<Note>) {
         toDelete.forEach { reminders.cancel(it.id); com.example.neatly.reminders.StickyNotes.hide(context, it.id) }
         versions.deleteFor(toDelete.map { it.id })
-        notes.deleteAll(toDelete)
+        notes.deleteForever(toDelete.map { it.id })
         com.example.neatly.widget.NeatlyWidgets.refresh(context)
     }
 
@@ -93,12 +93,12 @@ class NotesRepository(private val context: Context) {
     suspend fun purgeOldTrash() =
         notes.purgeTrashedBefore(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(trashDays))
 
-    suspend fun saveLabel(label: Label): Long = labelDao.upsert(label)
+    suspend fun saveLabel(label: Label): Long = labelDao.save(label)
 
     suspend fun deleteLabel(label: Label) {
         labelDao.delete(label)
         val affected = notes.getAll().filter { label.id in it.labelIds }
-        notes.updateAll(affected.map { n -> n.copy(labelIds = n.labelIds - label.id) })
+        notes.update(affected.map { n -> n.copy(labelIds = n.labelIds - label.id) })
     }
 
     fun canScheduleExactReminders() = reminders.canScheduleExact()
@@ -146,12 +146,13 @@ class NotesRepository(private val context: Context) {
             .put("version", 1)
             .put("exportedAt", System.currentTimeMillis())
             .put("labels", JSONArray().apply {
-                labelDao.getAll().forEach { put(JSONObject().put("id", it.id).put("name", it.name)) }
+                labelDao.getAll().forEach { put(JSONObject().put("id", it.id).put("syncId", it.syncId).put("name", it.name)) }
             })
             .put("notes", JSONArray().apply {
                 all.forEach { n ->
                     put(
                         JSONObject()
+                            .put("syncId", n.syncId)
                             .put("title", n.title)
                             .put("content", n.content)
                             .put("isChecklist", n.isChecklist)
@@ -184,17 +185,25 @@ class NotesRepository(private val context: Context) {
             if (password == null) throw BackupPasswordNeeded()
             com.example.neatly.security.BackupCrypto.decrypt(bytes, password).decodeToString()
         } else bytes.decodeToString()
+        importJson(text)
+    }
+
+    /** Adds what a backup has and this device doesn't. Returns how many notes were added or updated. */
+    internal suspend fun importJson(text: String): Int = withContext(Dispatchers.IO) {
         val root = JSONObject(text)
         require(root.optString("app") == "neatly") { "This isn't a Neatly backup" }
 
-        // Merge labels by name so importing twice doesn't duplicate them.
-        val existing = labelDao.getAll().associateBy { it.name.lowercase() }
+        // Match labels by id (they may have been renamed), then by name, so importing twice doesn't duplicate them.
+        val myLabels = labelDao.getAll()
+        val labelsById = myLabels.associateBy { it.syncId }
+        val existing = myLabels.associateBy { it.name.lowercase() }
         val idMap = mutableMapOf<Long, Long>()
         val labelArray = root.optJSONArray("labels") ?: JSONArray()
         for (i in 0 until labelArray.length()) {
             val o = labelArray.getJSONObject(i)
             val name = o.getString("name")
-            val newId = existing[name.lowercase()]?.id ?: labelDao.upsert(Label(name = name))
+            val syncId = SyncId.clean(o.optString("syncId"))
+            val newId = (labelsById[syncId] ?: existing[name.lowercase()])?.id ?: labelDao.save(Label(name = name, syncId = syncId))
             idMap[o.getLong("id")] = newId
         }
 
@@ -203,6 +212,7 @@ class NotesRepository(private val context: Context) {
         val imported = List(noteArray.length()) { i ->
             val o = noteArray.getJSONObject(i)
             Note(
+                syncId = SyncId.clean(o.optString("syncId")),
                 title = o.optString("title").take(2_000),
                 content = o.optString("content").take(1_000_000),
                 isChecklist = o.optBoolean("isChecklist"),
@@ -223,9 +233,26 @@ class NotesRepository(private val context: Context) {
         // Restoring the same backup twice (or one that overlaps) shouldn't duplicate notes:
         // skip any note that's already here with the same creation time and contents.
         fun key(n: Note) = "${n.createdAt}|${n.title}|${n.content}|${n.isChecklist}|${n.items.joinToString("\u0001") { it.text + it.checked }}"
-        val existingKeys = notes.getAll().filterNot { it.isLocked }.map(::key).toHashSet()
+        val mine = notes.getAll()
+        val existingKeys = mine.filterNot { it.isLocked }.map(::key).toHashSet()
+        val byId = mine.associateBy { it.syncId }.toMutableMap()
         val fresh = imported.filter { existingKeys.add(key(it)) }
-        fresh.forEach { save(it) }
+        fresh.forEach { n ->
+            val current = byId[n.syncId]
+            if (current != null && !current.isLocked && n.updatedAt > current.updatedAt) {
+                // The same note, edited since (on a computer, say): bring it up to date, keeping what
+                // it replaces in the note's history and what backups don't carry.
+                addVersion(current)
+                val updated = n.copy(id = current.id, images = current.images, showLinkPreviews = current.showLinkPreviews)
+                save(updated)
+                byId[n.syncId] = updated
+            } else {
+                // New here, or an older version of a note that has changed since: keep both.
+                val id = notes.addFromBackup(n)
+                syncReminder(n.copy(id = id))
+            }
+        }
+        if (fresh.isNotEmpty()) com.example.neatly.widget.NeatlyWidgets.refresh(context)
         fresh.size
     }
 

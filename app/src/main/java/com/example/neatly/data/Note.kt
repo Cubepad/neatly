@@ -3,6 +3,7 @@ package com.example.neatly.data
 import androidx.compose.runtime.Immutable
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverter
 import org.json.JSONArray
@@ -55,7 +56,7 @@ fun List<ChecklistItem>.groups(): List<ChecklistGroup> {
 }
 
 @Immutable
-@Entity(tableName = "notes")
+@Entity(tableName = "notes", indices = [Index("syncId", unique = true)])
 data class Note(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String = "",
@@ -82,6 +83,10 @@ data class Note(
     @ColumnInfo(defaultValue = "0") val pinOrder: Long = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
+    /** The same on every device (see [SyncId]). Set by the dao; empty until the note is saved. */
+    @ColumnInfo(defaultValue = "") val syncId: String = "",
+    /** Last change of any kind. Set by the dao. */
+    @ColumnInfo(defaultValue = "0") val changedAt: Long = 0,
 ) {
     val isBlank: Boolean
         get() = sealed == null && title.isBlank() && content.isBlank() && items.none { it.text.isNotBlank() } && images.isEmpty()
@@ -149,11 +154,15 @@ object NoteColorKeys {
 }
 
 @Immutable
-@Entity(tableName = "labels")
+@Entity(tableName = "labels", indices = [Index("syncId", unique = true)])
 data class Label(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val createdAt: Long = System.currentTimeMillis(),
+    /** The same on every device (see [SyncId]). Set by the dao; empty until the label is saved. */
+    @ColumnInfo(defaultValue = "") val syncId: String = "",
+    /** Last change of any kind. Set by the dao. */
+    @ColumnInfo(defaultValue = "0") val changedAt: Long = 0,
 )
 
 class Converters {
