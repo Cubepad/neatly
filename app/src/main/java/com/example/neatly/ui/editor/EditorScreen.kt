@@ -473,17 +473,16 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
                             },
                             onToggleLock = {
                                 if (note.isLocked) {
-                                    scope.launch {
-                                        ImageStore.moveTo(context, note.images, vault = false)
-                                        vm.setLocked(false)
-                                        app.post("Lock removed")
+                                    // The menu is there even while the note is closed, so make sure it can be read.
+                                    app.requireVault {
+                                        scope.launch {
+                                            app.post(if (vm.setLocked(context, false)) "Lock removed" else "Couldn't copy a photo, so the note is still locked")
+                                        }
                                     }
                                 } else {
                                     app.requireVault {
                                         scope.launch {
-                                            ImageStore.moveTo(context, note.images, vault = true)
-                                            vm.setLocked(true)
-                                            app.post("Note locked. Find it under Locked.")
+                                            app.post(if (vm.setLocked(context, true)) "Note locked. Find it under Locked." else "Couldn't copy a photo, so the note isn't locked")
                                         }
                                     }
                                 }

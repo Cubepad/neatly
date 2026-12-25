@@ -1,11 +1,13 @@
 package com.example.neatly.ui.editor
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.neatly.data.ChecklistItem
 import com.example.neatly.data.groups
 import com.example.neatly.data.toggled
 import com.example.neatly.data.Note
+import com.example.neatly.data.NotePhotos
 import com.example.neatly.data.NotesRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -13,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -281,7 +284,33 @@ class EditorViewModel(
         }
     }
 
-    fun setLocked(locked: Boolean) = edit(coalesce = false) { it.copy(isLocked = locked, isPinned = if (locked) false else it.isPinned, sealed = null) }
+    /**
+     * Locks or unlocks the note and re-encrypts its photos. Undo steps change with it: going back to
+     * one must not bring back photos encrypted for the other state, so this isn't a step itself.
+     * False if a photo couldn't be copied; the note then stays as it was.
+     */
+    suspend fun setLocked(context: Context, locked: Boolean): Boolean = withContext(NonCancellable) {
+        saving.withLock { } // let a save in progress finish, so a new note has its id
+        if (_note.value.isSealedShut) {
+            val open = repository.reveal(_note.value)
+            if (open.isSealedShut) return@withContext false // can't unlock what we can't read
+            _note.value = open
+            _revision.value++
+        }
+        val names = (undoStack + redoStack + _note.value).flatMap { it.images }
+        val renamed = NotePhotos.changeLock(context, _note.value.id, names, repository.allNotes.first(), vault = locked)
+            ?: return@withContext false
+        fun changed(n: Note) = n.copy(
+            isLocked = locked, isPinned = n.isPinned && !locked, sealed = null, images = n.images.map { renamed[it] ?: it },
+        )
+        undoStack.indices.forEach { undoStack[it] = changed(undoStack[it]) }
+        redoStack.indices.forEach { redoStack[it] = changed(redoStack[it]) }
+        _note.value = changed(_note.value).copy(updatedAt = System.currentTimeMillis())
+        lastHistoryPush = 0
+        scheduleSave()
+        flush() // the photos have already changed, so don't wait to save the note
+        true
+    }
 
     fun setShowLinkPreviews(show: Boolean) = edit(coalesce = false) { it.copy(showLinkPreviews = show) }
     fun setReminder(at: Long?, repeat: com.example.neatly.data.ReminderRepeat = com.example.neatly.data.ReminderRepeat.None) =

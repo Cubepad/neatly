@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.neatly.data.Label
 import com.example.neatly.data.Note
+import com.example.neatly.data.NotePhotos
 import com.example.neatly.data.NotesRepository
 import com.example.neatly.data.Settings
 import com.example.neatly.data.SettingsStore
@@ -471,10 +472,12 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     fun lockNotes(targets: List<Note> = selectedNotes()) = requireVault {
         if (targets.isEmpty()) return@requireVault
         viewModelScope.launch {
-            com.example.neatly.data.ImageStore.moveTo(getApplication(), targets.flatMap { it.images }, vault = true)
-            repository.update(targets.map { it.copy(isLocked = true, isPinned = false, sealed = null) })
+            val done = changeLock(targets, locked = true)
             clearSelection()
-            _messages.emit(UiMessage("${plural(targets.size, "Note")} moved to Locked notes"))
+            _messages.emit(UiMessage(
+                if (done == targets.size) "${plural(done, "Note")} moved to Locked notes"
+                else "Couldn't copy a photo, so ${plural(targets.size - done, "1 note")} couldn't be locked"
+            ))
         }
     }
 
@@ -483,11 +486,29 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
         val open = targets.map { repository.reveal(it) }.filter { !it.isSealedShut }
         if (open.isEmpty()) return@requireVault
         viewModelScope.launch {
-            com.example.neatly.data.ImageStore.moveTo(getApplication(), open.flatMap { it.images }, vault = false)
-            repository.update(open.map { it.copy(isLocked = false, sealed = null) })
+            val done = changeLock(open, locked = false)
             clearSelection()
-            _messages.emit(UiMessage("${plural(open.size, "Note")} unlocked"))
+            _messages.emit(UiMessage(
+                if (done == open.size) "${plural(done, "Note")} unlocked"
+                else "Couldn't copy a photo, so ${plural(open.size - done, "1 note")} couldn't be unlocked"
+            ))
         }
+    }
+
+    /**
+     * Locks or unlocks notes and re-encrypts their photos, without touching photos other notes use.
+     * Returns how many were changed; a note whose photo couldn't be copied stays as it was.
+     */
+    private suspend fun changeLock(targets: List<Note>, locked: Boolean): Int {
+        var all = repository.allNotes.first()
+        val changed = targets.mapNotNull { note ->
+            val renamed = NotePhotos.changeLock(getApplication(), note.id, note.images, all, vault = locked) ?: return@mapNotNull null
+            val new = note.copy(isLocked = locked, isPinned = note.isPinned && !locked, sealed = null, images = note.images.map { renamed[it] ?: it })
+            all = all.map { if (it.id == new.id) new else it }
+            new
+        }
+        repository.update(changed)
+        return changed.size
     }
 
     fun selectSection(section: Section) {
@@ -587,18 +608,30 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun duplicate(targets: List<Note> = selectedNotes()) {
         viewModelScope.launch {
+            var missed = 0
             targets.forEach {
-                repository.save(
-                    it.copy(
-                        id = 0, title = it.title.takeIf(String::isNotBlank)?.let { t -> "$t (copy)" } ?: "",
-                        isPinned = false, reminderAt = null, createdAt = now(), updatedAt = now(),
+                val photos = NotePhotos.copyAll(getApplication(), it.images, vault = it.isLocked)
+                missed += photos.missed
+                try {
+                    repository.save(
+                        it.copy(
+                            id = 0, title = it.title.takeIf(String::isNotBlank)?.let { t -> "$t (copy)" } ?: "",
+                            images = photos.names,
+                            isPinned = false, reminderAt = null, createdAt = now(), updatedAt = now(),
+                        )
                     )
-                )
+                } catch (e: com.example.neatly.security.VaultLockedException) {
+                    NotePhotos.delete(getApplication(), photos.names)
+                    _messages.emit(UiMessage("Unlock your locked notes first"))
+                    return@launch
+                }
             }
             clearSelection()
-            _messages.emit(UiMessage("${plural(targets.size, "Note")} duplicated"))
+            _messages.emit(UiMessage("${plural(targets.size, "Note")} duplicated" + if (missed > 0) ", but ${photosNotCopied(missed)}" else ""))
         }
     }
+
+    private fun photosNotCopied(n: Int) = if (n == 1) "1 photo couldn't be copied" else "$n photos couldn't be copied"
 
     /**
      * Combines notes into one new note (oldest first) and moves the originals to the trash.
@@ -616,6 +649,7 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
                 val heading = n.title.trim().takeIf { it.isNotBlank() && !(i == 0 && it == title) }
                 listOfNotNull(heading?.let { "## $it" }, text.takeIf { it.isNotBlank() }).joinToString("\n")
             }.filter { it.isNotBlank() }.joinToString("\n\n")
+            val photos = NotePhotos.copyAll(getApplication(), ordered.flatMap { it.images }.distinct(), vault = false)
             val merged = Note(
                 title = title,
                 content = body,
@@ -623,11 +657,12 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
                 items = if (allLists) ordered.flatMap { it.items }.distinctBy { it.id } else emptyList(),
                 colorKey = ordered.first().colorKey,
                 labelIds = ordered.flatMap { it.labelIds }.distinct(),
-                images = ordered.flatMap { it.images }.distinct(),
+                images = photos.names,
                 isPinned = ordered.any { it.isPinned },
                 pinOrder = ordered.maxOf { it.pinOrder },
             )
             val id = try { repository.save(merged) } catch (e: com.example.neatly.security.VaultLockedException) {
+                NotePhotos.delete(getApplication(), photos.names)
                 _messages.emit(UiMessage("Unlock your locked notes first")); return@launch
             }
             repository.update(ordered.map { it.copy(isTrashed = true, trashedAt = now(), isPinned = false) })
@@ -635,7 +670,8 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
             // If one of them was open beside the list, show the merged note there instead.
             val open = backStack.lastOrNull() as? Screen.Editor
             if (twoPane && open != null && ordered.any { it.id == open.noteId || it.id == paneNoteId }) openNote(id)
-            _messages.emit(UiMessage("${ordered.size} notes merged", onUndo = {
+            val problem = if (photos.missed > 0) ", but ${photosNotCopied(photos.missed)}. The originals are in the trash." else ""
+            _messages.emit(UiMessage("${ordered.size} notes merged$problem", onUndo = {
                 viewModelScope.launch {
                     repository.restore(ordered)
                     repository.get(id)?.let { repository.deleteForever(listOf(it)) }
