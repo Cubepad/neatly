@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import okio.Buffer
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -55,8 +56,13 @@ object ImageStore {
 
     private fun write(context: Context, name: String, plain: ByteArray, vault: Boolean) {
         val body = if (vault) Vault.encryptBytes(plain, AAD) else Crypto.encrypt(Crypto.photoKey(context), plain, AAD)
+        replace(context, name) { it.write(if (vault) MAGIC_VAULT else MAGIC_APP); it.write(body) }
+    }
+
+    /** Writes a whole file and only then puts it in place, so a photo is never left half written. */
+    private fun replace(context: Context, name: String, fill: (OutputStream) -> Unit) {
         val tmp = File(dir(context), "$name.tmp")
-        tmp.outputStream().use { it.write(if (vault) MAGIC_VAULT else MAGIC_APP); it.write(body) }
+        tmp.outputStream().use(fill)
         check(tmp.renameTo(file(context, name)) || run { file(context, name).delete(); tmp.renameTo(file(context, name)) })
     }
 
@@ -158,15 +164,34 @@ object ImageStore {
         }.getOrElse { file(context, name).delete(); false }
     }
 
-    /** Re-encrypts photos when a note is locked or unlocked. */
-    suspend fun moveTo(context: Context, names: List<String>, vault: Boolean) = withContext(Dispatchers.IO) {
-        names.forEach { name ->
+    /**
+     * Copies a stored photo under a new name, so each note has files of its own. The copy is
+     * encrypted the same way as the original, which works even while locked notes are closed.
+     * Null if it couldn't be copied.
+     */
+    suspend fun copy(context: Context, name: String): String? = withContext(Dispatchers.IO) {
+        val prefix = listOf("sk-", "cam-").firstOrNull { name.startsWith(it) }.orEmpty()
+        val copy = prefix + UUID.randomUUID().toString() + ".img"
+        runCatching {
+            val raw = file(context, name).readBytes()
+            val magic = magicOf(raw)
+            check(raw.isNotEmpty()) { "Nothing to copy" }
+            // Files aren't tied to their names, so an encrypted photo can be copied without its key.
+            if (magic.contentEquals(MAGIC_APP) || magic.contentEquals(MAGIC_VAULT)) replace(context, copy) { it.write(raw) }
+            else write(context, copy, read(context, name), vault = false)
+            copy
+        }.getOrElse { File(dir(context), "$copy.tmp").delete(); null }
+    }
+
+    /** Re-encrypts photos when a note is locked or unlocked. False if any of them couldn't be. */
+    suspend fun moveTo(context: Context, names: List<String>, vault: Boolean): Boolean = withContext(Dispatchers.IO) {
+        names.count { name ->
             runCatching {
                 synchronized(rewriteLock) {
                     if (isVault(context, name) != vault) write(context, name, read(context, name), vault)
                 }
-            }
-        }
+            }.isFailure
+        } == 0
     }
 
     /** Decrypts a photo into a short-lived cache file so another app can receive it. */

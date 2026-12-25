@@ -213,14 +213,14 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
 
     // ---- Launchers -------------------------------------------------------------------------
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { uris ->
-        if (uris.isNotEmpty()) scope.launch { vm.addImages(uris.mapNotNull { ImageStore.import(context, it, vault = vm.note.value.isLocked) }) }
+        if (uris.isNotEmpty()) scope.launch { vm.addPhotos(context, uris.mapNotNull { ImageStore.import(context, it, vault = vm.note.value.isLocked) }) }
     }
     var pendingCamera by remember { mutableStateOf<String?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val name = pendingCamera
         pendingCamera = null
         if (name != null) scope.launch {
-            if (ok && ImageStore.sealCameraCapture(context, name, vault = vm.note.value.isLocked)) vm.addImages(listOf(name))
+            if (ok && ImageStore.sealCameraCapture(context, name, vault = vm.note.value.isLocked)) vm.addPhotos(context, listOf(name))
             else ImageStore.file(context, name).delete()
         }
     }
@@ -324,7 +324,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
             onSave = { bitmap ->
                 sketching = false
                 scope.launch {
-                    ImageStore.importBitmap(context, bitmap, vault = vm.note.value.isLocked)?.let { vm.addImages(listOf(it)); app.post("Sketch added") }
+                    ImageStore.importBitmap(context, bitmap, vault = vm.note.value.isLocked)?.let { vm.addPhotos(context, listOf(it)); app.post("Sketch added") }
                         ?: app.post("Couldn't save the sketch")
                 }
             },
@@ -407,7 +407,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
             .noteDropTarget(onHover = { dropHover = it }) { uris, text ->
                 haptics.confirm()
                 scope.launch {
-                    vm.addImages(uris.mapNotNull { ImageStore.import(context, it, vault = vm.note.value.isLocked) })
+                    vm.addPhotos(context, uris.mapNotNull { ImageStore.import(context, it, vault = vm.note.value.isLocked) })
                     text?.let(vm::appendText)
                 }
             }
@@ -473,17 +473,16 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
                             },
                             onToggleLock = {
                                 if (note.isLocked) {
-                                    scope.launch {
-                                        ImageStore.moveTo(context, note.images, vault = false)
-                                        vm.setLocked(false)
-                                        app.post("Lock removed")
+                                    // The menu is there even while the note is closed, so make sure it can be read.
+                                    app.requireVault {
+                                        scope.launch {
+                                            app.post(if (vm.setLocked(context, false)) "Lock removed" else "Couldn't copy a photo, so the note is still locked")
+                                        }
                                     }
                                 } else {
                                     app.requireVault {
                                         scope.launch {
-                                            ImageStore.moveTo(context, note.images, vault = true)
-                                            vm.setLocked(true)
-                                            app.post("Note locked. Find it under Locked.")
+                                            app.post(if (vm.setLocked(context, true)) "Note locked. Find it under Locked." else "Couldn't copy a photo, so the note isn't locked")
                                         }
                                     }
                                 }
