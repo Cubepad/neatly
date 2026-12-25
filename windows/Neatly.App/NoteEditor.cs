@@ -44,7 +44,7 @@ public sealed partial class NoteEditor : UserControl
     private TextValue _value = new("", 0);
     private Look[] _applied = [];
     private Block[] _blocks = [];
-    private bool _busy, _composing;
+    private bool _busy, _composing, _exact, _readOnly;
 
     /// <summary>The user changed the text.</summary>
     public event Action? Edited;
@@ -66,6 +66,7 @@ public sealed partial class NoteEditor : UserControl
         _box.Paste += OnPaste;
         _box.CopyingToClipboard += (_, e) => { e.Handled = true; Copy(); };
         _box.CuttingToClipboard += (_, e) => { e.Handled = true; Copy(); Replace(""); };
+        _box.Loaded += (_, _) => Recolour(); // Until now it ignored the code font.
         _box.ActualThemeChanged += (_, _) => { _formats.Clear(); Recolour(); };
     }
 
@@ -82,7 +83,7 @@ public sealed partial class NoteEditor : UserControl
     /// Shows a note. Returns false, leaving the box read-only, if Windows couldn't hold the text
     /// exactly, because editing it could then damage the note.
     /// </summary>
-    public bool Load(string content)
+    public bool Load(string content, bool readOnly = false)
     {
         _busy = true;
         _original = content;
@@ -92,11 +93,12 @@ public sealed partial class NoteEditor : UserControl
         _value = new(text, 0);
         _undo.Clear(); _redo.Clear();
         ShowAll();
-        var exact = ReadBox() == text;
+        var exact = _exact = ReadBox() == text;
+        _readOnly = readOnly;
         _busy = false;
         if (exact) { Restyle(); var at = Settle(0); Select(at, at); }
         else _box.Document.SetText(TextSetOptions.None, text.Replace('\n', '\r'));
-        _box.IsReadOnly = !exact;
+        _box.IsReadOnly = readOnly || !exact;
         StateChanged?.Invoke();
         return exact;
     }
@@ -131,6 +133,16 @@ public sealed partial class NoteEditor : UserControl
         if (enter && RichText.ContinueList(now) is { } list) Write(list);
         Restyle();
         Edited?.Invoke(); StateChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Windows reports typing and cursor moves a moment late. Anything that acts on the cursor's
+    /// position calls this first, or a quick End then Backspace would delete in the old place.
+    /// </summary>
+    private void CatchUp()
+    {
+        OnTextChanged();
+        OnSelectionChanged();
     }
 
     private void OnSelectionChanged()
@@ -256,9 +268,12 @@ public sealed partial class NoteEditor : UserControl
 
     public void Toggle(Fmt fmt)
     {
+        CatchUp();
         Change(fmt <= Fmt.Code ? RichText.ToggleInline(_value, fmt) : RichText.ToggleLine(_value, fmt));
-        _box.Focus(FocusState.Programmatic);
+        FocusText();
     }
+
+    public void FocusText() => _box.Focus(FocusState.Programmatic);
 
     public void Undo() { if (_undo.TryPop(out var v)) { _redo.Push(_value); _lastTyped = default; Show(v); } }
     public void Redo() { if (_redo.TryPop(out var v)) { _undo.Push(_value); _lastTyped = default; Show(v); } }
@@ -295,6 +310,7 @@ public sealed partial class NoteEditor : UserControl
     internal bool Press(VirtualKey key, bool ctrl = false, bool shift = false, bool alt = false)
     {
         if (alt) return false;
+        if (ctrl || key is VirtualKey.Back or VirtualKey.Delete or VirtualKey.Left or VirtualKey.Right) CatchUp();
         switch (key)
         {
             case VirtualKey.Z when ctrl && !shift: Undo(); return true;
@@ -435,16 +451,19 @@ public sealed partial class NoteEditor : UserControl
 
     private void Recolour()
     {
-        if (_box.IsReadOnly) return;
+        if (!_exact) return;
+        _box.IsReadOnly = false;
         _busy = true;
         ShowAll();
         _busy = false;
         Restyle();
         Select(_value.Start, _value.End);
+        _box.IsReadOnly = _readOnly;
     }
 
     private void Restyle()
     {
+        if (_box.IsReadOnly) return;
         var t = _value.Text;
         var (formats, hidden) = Styles();
         var doc = _box.Document;

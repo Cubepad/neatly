@@ -15,9 +15,10 @@ public sealed class Backup
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly JsonObject _root;
+    internal JsonObject Root => _root;
     public IReadOnlyList<Note> Notes { get; }
 
-    private Backup(JsonObject root)
+    internal Backup(JsonObject root)
     {
         _root = root;
         Notes = (root["notes"] as JsonArray ?? []).OfType<JsonObject>().Select(n => new Note(n)).ToList();
@@ -39,62 +40,5 @@ public sealed class Backup
     {
         var bytes = Encoding.UTF8.GetBytes(_root.ToJsonString(Json));
         return string.IsNullOrEmpty(password) ? bytes : BackupCrypto.Encrypt(bytes, password);
-    }
-}
-
-/// <summary>One note, reading and writing its JSON directly.</summary>
-public sealed class Note(JsonObject json)
-{
-    public string Title { get => Str(json, "title"); set => Set("title", value); }
-    public string Content { get => Str(json, "content"); set => Set("content", value); }
-    public bool IsChecklist => Bool(json, "isChecklist");
-    public bool IsTrashed => Bool(json, "trashed");
-
-    public IReadOnlyList<ChecklistItem> Items => (json["items"] as JsonArray ?? []).OfType<JsonObject>().Select(i => new ChecklistItem(this, i)).ToList();
-
-    private void Set(string key, string value)
-    {
-        if (Str(json, key) == value) return;
-        json[key] = value;
-        Touch();
-    }
-
-    internal void Touch() => json["updatedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-    public ChecklistItem InsertItem(int index, int indent = 0)
-    {
-        if (json["items"] is not JsonArray items) json["items"] = items = [];
-        var item = new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["text"] = "", ["checked"] = false };
-        if (indent > 0) item["indent"] = indent;
-        items.Insert(index, item);
-        Touch();
-        return new(this, item);
-    }
-
-    public void RemoveItem(ChecklistItem item)
-    {
-        if ((json["items"] as JsonArray)?.Remove(item.Json) == true) Touch();
-    }
-
-    internal static string Str(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out string? s) ? s : "";
-    internal static bool Bool(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out bool b) && b;
-}
-
-public sealed class ChecklistItem(Note note, JsonObject json)
-{
-    internal JsonObject Json => json;
-    public string Id => Note.Str(json, "id");
-    public int Indent => json["indent"] is JsonValue v && v.TryGetValue(out int i) ? Math.Clamp(i, 0, 1) : 0;
-
-    public string Text
-    {
-        get => Note.Str(json, "text");
-        set { if (Text != value) { json["text"] = value; note.Touch(); } }
-    }
-
-    public bool Checked
-    {
-        get => Note.Bool(json, "checked");
-        set { if (Checked != value) { json["checked"] = value; note.Touch(); } }
     }
 }

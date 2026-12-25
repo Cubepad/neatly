@@ -1,0 +1,343 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Neatly.Core;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
+
+namespace NeatlyApp;
+
+/// <summary>The open note. Changes save themselves a moment after you stop typing.</summary>
+public sealed partial class MainWindow
+{
+    private readonly Dictionary<Fmt, AppBarToggleButton> _buttons = [];
+    private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
+    private AppBarButton _undo = null!, _redo = null!;
+    private Note? _note;
+    private NoteVersion? _opened;
+    private bool _loading;
+
+    internal Note? OpenNote => _note;
+
+    // ---- Opening, saving and leaving ---------------------------------------------------------
+
+    internal void Open(Note note)
+    {
+        if (note == _note) return;
+        if (!Leave()) { Refresh(); return; }
+        _loading = true;
+        _note = note;
+        _opened = NoteStore.Snapshot(note);
+        Empty.Visibility = Visibility.Collapsed;
+        Page.Visibility = NoteBar.Visibility = Visibility.Visible;
+        TitleBox.Text = note.Title;
+        TitleBox.IsReadOnly = note.IsTrashed;
+        var text = !note.IsChecklist;
+        Editor.Visibility = text ? Visibility.Visible : Visibility.Collapsed;
+        ToolRow.Visibility = text && !note.IsTrashed ? Visibility.Visible : Visibility.Collapsed;
+        ChecklistScroll.Visibility = text ? Visibility.Collapsed : Visibility.Visible;
+        Info.IsOpen = false;
+        if (!text) BuildChecklist(note);
+        else if (!Editor.Load(note.Content, note.IsTrashed)) Tell(InfoBarSeverity.Warning, "This note has characters this editor can't show exactly, so it's read-only here.");
+        _loading = false;
+        ShowState();
+        Refresh(); // An empty note we just left is gone.
+        if (NoteList.SelectedItem != null) NoteList.ScrollIntoView(NoteList.SelectedItem);
+    }
+
+    /// <summary>Saves the open note and lets go of it. False if it couldn't be saved, in which case it stays open.</summary>
+    private bool Leave()
+    {
+        _saveTimer.Stop();
+        if (_note is not { } note || _opened is not { } opened) return true;
+        if (!Try(() => Store.Close(note, opened))) return false;
+        (_note, _opened) = (null, null);
+        return true;
+    }
+
+    private void Shut()
+    {
+        _saveTimer.Stop();
+        if (_note != null && Store.Notes.Contains(_note) && !Leave()) return;
+        (_note, _opened) = (null, null);
+        Page.Visibility = NoteBar.Visibility = ToolRow.Visibility = Visibility.Collapsed;
+        Empty.Visibility = Visibility.Visible;
+        Tint();
+    }
+
+    private void Changed()
+    {
+        Status.Text = "Saving\u2026";
+        _saveTimer.Stop(); _saveTimer.Start();
+    }
+
+    internal void SaveNow()
+    {
+        _saveTimer.Stop();
+        if (_note is not { Dirty: true } note) return;
+        if (Try(() => Store.Save(note))) { Refresh(); ShowState(); }
+        else Status.Text = "Not saved";
+    }
+
+    /// <summary>Updates the buttons and text around the open note.</summary>
+    private void ShowState()
+    {
+        if (_note is not { } n) return;
+        void Show(UIElement e, bool on) => e.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        void Name(ICommandBarElement b, string name)
+        {
+            if (b is AppBarButton a) a.Label = name; else if (b is AppBarToggleButton t) t.Label = name;
+            ToolTipService.SetToolTip((DependencyObject)b, name);
+        }
+        foreach (var e in (UIElement[])[PinButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton]) Show(e, !n.IsTrashed);
+        Show(RestoreButton, n.IsTrashed);
+        Actions.OverflowButtonVisibility = n.IsTrashed ? CommandBarOverflowButtonVisibility.Collapsed : CommandBarOverflowButtonVisibility.Auto;
+        PinButton.IsChecked = n.IsPinned;
+        Name(PinButton, n.IsPinned ? "Unpin" : "Pin");
+        Name(ArchiveButton, n.IsArchived ? "Unarchive" : "Archive");
+        Name(DeleteButton, n.IsTrashed ? "Delete forever" : "Move to trash");
+        Status.Text = n.IsTrashed ? "In the trash. Restore it to make changes." : n.Dirty && !n.IsBlank ? "Saving\u2026" : n.IsBlank ? "" : "Edited " + Times.Relative(n.UpdatedAt);
+        Tint();
+    }
+
+    private void OnPin(object sender, RoutedEventArgs e) { if (_note != null) SetPinned(_note, !_note.IsPinned); }
+    private void OnArchive(object sender, RoutedEventArgs e) { if (_note != null) SetArchived(_note, !_note.IsArchived); }
+    private void OnRestore(object sender, RoutedEventArgs e) { if (_note != null) Untrash(_note); }
+    private void OnDuplicate(object sender, RoutedEventArgs e) { if (_note is { IsBlank: false }) Duplicate(_note); }
+    private async void OnDelete(object sender, RoutedEventArgs e)
+    {
+        if (_note is not { } note) return;
+        if (note.IsTrashed) await DeleteForever(note); else Trash(note);
+    }
+
+    // ---- Colour and labels -------------------------------------------------------------------
+
+    private void OnColorsOpening(object? sender, object e)
+    {
+        if (_note is not { } note) return;
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, MaximumRowsOrColumns = 5, ItemWidth = 44, ItemHeight = 44 };
+        foreach (var (key, name, _, _) in Palette.Colors)
+        {
+            var on = note.Color == key;
+            var dot = new Grid { Width = 28, Height = 28, Children = { new Ellipse { Fill = Palette.Brush(key, Dark) ?? Themed("ControlFillColorDefaultBrush"), Stroke = Themed(on ? "AccentFillColorDefaultBrush" : "ControlStrongStrokeColorDefaultBrush"), StrokeThickness = on ? 2 : 1 } } };
+            if (on) dot.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 14 });
+            var b = new Button { Content = dot, Width = 40, Height = 40, Padding = new(0), Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
+            ToolTipService.SetToolTip(b, name);
+            AutomationProperties.SetName(b, on ? name + ", selected" : name);
+            b.Click += (_, _) => { ColorFlyout.Hide(); Act(note, () => Store.SetColor(note, key)); };
+            grid.Children.Add(b);
+        }
+        ColorFlyout.Content = grid;
+    }
+
+    private void OnLabelsOpening(object? sender, object e)
+    {
+        if (_note is not { } note) return;
+        var panel = new StackPanel { Width = 220 };
+        void Tick(Label label, bool added)
+        {
+            var c = new CheckBox { Content = new TextBlock { Text = label.Name, TextTrimming = TextTrimming.CharacterEllipsis }, IsChecked = note.LabelIds.Contains(label.Id) };
+            AutomationProperties.SetName(c, label.Name);
+            c.Click += (_, _) => Act(note, () => Store.SetLabel(note, label.Id, c.IsChecked == true));
+            panel.Children.Insert(added ? panel.Children.Count - 1 : panel.Children.Count, c);
+        }
+        foreach (var label in Store.Labels) Tick(label, false);
+        var box = new TextBox { PlaceholderText = "New label", MaxLength = 40, Margin = new(0, 4, 0, 0) };
+        AutomationProperties.SetName(box, "New label");
+        box.KeyDown += (_, k) =>
+        {
+            if (k.Key != VirtualKey.Enter || string.IsNullOrWhiteSpace(box.Text)) return;
+            k.Handled = true;
+            var isNew = Store.FindLabel(box.Text) == null;
+            Label? label = null;
+            if (!Act(note, () => { label = Store.AddLabel(box.Text); Store.SetLabel(note, label.Id, true); })) return;
+            if (isNew) { Tick(label!, true); BuildNav(); }
+            else foreach (var c in panel.Children.OfType<CheckBox>()) if (AutomationProperties.GetName(c) == label!.Name) c.IsChecked = true;
+            box.Text = "";
+        };
+        panel.Children.Add(box);
+        LabelFlyout.Content = new ScrollViewer { Content = panel, MaxHeight = 360 };
+    }
+
+    // ---- Earlier versions --------------------------------------------------------------------
+
+    private async void OnHistory(object sender, RoutedEventArgs e)
+    {
+        if (_note is not { } note) return;
+        SaveNow();
+        var versions = Store.Versions(note);
+        if (versions.Count == 0) { Say("No earlier versions yet. One is kept each time you edit and leave a note."); return; }
+        var list = new ListView { Width = 180, Height = 320 };
+        foreach (var v in versions) list.Items.Add(new ListViewItem { Content = Times.Relative(v.SavedAt), Tag = v });
+        AutomationProperties.SetName(list, "Versions");
+        var title = new TextBlock { Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextWrapping = TextWrapping.Wrap };
+        var body = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var preview = new ScrollViewer { Width = 300, Height = 320, Content = new StackPanel { Spacing = 8, Children = { title, body } } };
+        NoteVersion? chosen = null;
+        list.SelectionChanged += (_, _) =>
+        {
+            if ((list.SelectedItem as ListViewItem)?.Tag is not NoteVersion v) return;
+            chosen = v;
+            title.Text = v.Title.Length > 0 ? v.Title : "Untitled";
+            body.Text = v.IsChecklist ? string.Join('\n', v.ItemTexts.Select(t => "\u2022 " + t)) : RichText.Strip(v.Content);
+        };
+        list.SelectedIndex = 0;
+        var dialog = new ContentDialog { Title = "Version history", Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { list, preview } }, PrimaryButtonText = "Restore", CloseButtonText = "Cancel" };
+        if (await Show(dialog) == ContentDialogResult.Primary && chosen != null) RestoreVersion(note, chosen);
+    }
+
+    internal void RestoreVersion(Note note, NoteVersion version)
+    {
+        // Leaving puts what's there now in the history first. It would delete an empty note, so stay in those.
+        var before = note.IsBlank && note == _note ? _opened! : NoteStore.Snapshot(note);
+        if (!note.IsBlank && !Leave()) return;
+        note.Restore(version);
+        if (Try(() => Store.Close(note, before))) Say("Earlier version restored");
+        (_note, _opened) = (null, null);
+        Open(note);
+    }
+
+    // ---- Formatting buttons ------------------------------------------------------------------
+
+    private void BuildTools()
+    {
+        void Add(Fmt fmt, string glyph, string name, string font = "Segoe Fluent Icons")
+        {
+            var b = new AppBarToggleButton { Icon = new FontIcon { Glyph = glyph, FontFamily = new(font), FontSize = 16 }, Label = name };
+            ToolTipService.SetToolTip(b, name);
+            b.Click += (_, _) => { Editor.Toggle(fmt); UpdateTools(); };
+            _buttons[fmt] = b;
+            Tools.PrimaryCommands.Add(b);
+        }
+        const string text = "Segoe UI Variable";
+        Add(Fmt.Bold, "\uE8DD", "Bold (Ctrl+B)");
+        Add(Fmt.Italic, "\uE8DB", "Italic (Ctrl+I)");
+        Add(Fmt.Underline, "\uE8DC", "Underline (Ctrl+U)");
+        Add(Fmt.Strike, "\uEDE0", "Strikethrough");
+        Add(Fmt.Highlight, "\uE7E6", "Highlight");
+        Add(Fmt.Code, "\uE943", "Code");
+        Tools.PrimaryCommands.Add(new AppBarSeparator());
+        Add(Fmt.Heading, "H1", "Heading", text);
+        Add(Fmt.Subheading, "H2", "Subheading", text);
+        Add(Fmt.Bullet, "\uE8FD", "Bullet list");
+        Add(Fmt.Numbered, "1.", "Numbered list", text);
+        Add(Fmt.Quote, "\u201D", "Quote", text);
+        Tools.PrimaryCommands.Add(new AppBarSeparator());
+        _undo = new() { Icon = new SymbolIcon(Symbol.Undo), Label = "Undo (Ctrl+Z)" };
+        _redo = new() { Icon = new SymbolIcon(Symbol.Redo), Label = "Redo (Ctrl+Y)" };
+        _undo.Click += (_, _) => Editor.Undo();
+        _redo.Click += (_, _) => Editor.Redo();
+        Tools.PrimaryCommands.Add(_undo);
+        Tools.PrimaryCommands.Add(_redo);
+    }
+
+    private void UpdateTools()
+    {
+        var active = Editor.Active;
+        foreach (var (fmt, b) in _buttons) b.IsChecked = active.Contains(fmt);
+        _undo.IsEnabled = Editor.CanUndo;
+        _redo.IsEnabled = Editor.CanRedo;
+    }
+
+    // ---- Title -------------------------------------------------------------------------------
+
+    /// <summary>What a text box holds, given what was put in it. Text boxes change line endings; that isn't an edit.</summary>
+    private static string Typed(TextBox box, string was) =>
+        LineEndings.Normalize(box.Text) is var now && now == LineEndings.Normalize(was) ? was : LineEndings.Splice(was, now);
+
+    private void OnTitleChanged(object sender, TextChangedEventArgs e)
+    {
+        // Compare first: TextBox raises this after loading a note too.
+        if (_loading || _note == null || _note.IsTrashed || Typed(TitleBox, _note.Title) is var now && now == _note.Title) return;
+        _note.Title = now;
+        Changed();
+    }
+
+    private void OnTitleKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter || _note == null) return;
+        e.Handled = true;
+        if (!_note.IsChecklist) Editor.FocusText();
+        else if (_note.Items.Count == 0) AddItem(_note, 0, 0);
+        else (Checklist.Children.OfType<Grid>().FirstOrDefault()?.Children[1] as TextBox)?.Focus(FocusState.Programmatic);
+    }
+
+    // ---- Checklists --------------------------------------------------------------------------
+
+    private void AddItem(Note note, int index, int indent, string text = "")
+    {
+        var added = note.InsertItem(index, indent);
+        if (text.Length > 0) added.Text = text;
+        Changed();
+        BuildChecklist(note, added.Id);
+    }
+
+    private void BuildChecklist(Note note, string? focus = null)
+    {
+        Checklist.Children.Clear();
+        var items = note.Items;
+        for (var n = 0; n < items.Count; n++)
+        {
+            var (item, index) = (items[n], n);
+            var check = new CheckBox { IsChecked = item.Checked, IsEnabled = !note.IsTrashed, MinWidth = 0, Margin = new(item.Indent * 28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+            var box = new TextBox { Text = item.Text, IsReadOnly = note.IsTrashed, PlaceholderText = "List item", Style = (Style)Root.Resources["PlainTextBox"], Opacity = item.Checked ? 0.6 : 1 };
+            AutomationProperties.SetName(box, "List item");
+            AutomationProperties.SetName(check, item.Text.Length > 0 ? item.Text : "List item");
+            check.Click += (_, _) => { item.Checked = check.IsChecked == true; box.Opacity = item.Checked ? 0.6 : 1; Changed(); };
+            box.TextChanged += (_, _) =>
+            {
+                if (note.IsTrashed || Typed(box, item.Text) is var now && now == item.Text) return;
+                item.Text = now;
+                AutomationProperties.SetName(check, now.Length > 0 ? now : "List item");
+                Changed();
+            };
+            box.Paste += async (_, e) =>
+            {
+                // Several lines become several items.
+                e.Handled = true;
+                try
+                {
+                    var data = Clipboard.GetContent();
+                    if (note.IsTrashed || !data.Contains(StandardDataFormats.Text)) return;
+                    var lines = LineEndings.Normalize(await data.GetTextAsync()).Split('\n').Where(l => l.Trim().Length > 0).ToList();
+                    if (lines.Count == 0 || note != _note) return;
+                    box.SelectedText = lines[0];
+                    box.Select(box.SelectionStart + box.SelectionLength, 0);
+                    if (lines.Count == 1) return;
+                    item.Text = Typed(box, item.Text);
+                    var last = item;
+                    for (var i = 1; i < lines.Count; i++) (last = note.InsertItem(index + i, item.Indent)).Text = lines[i];
+                    Changed(); BuildChecklist(note, last.Id);
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException) { /* Another app is using the clipboard. */ }
+            };
+            box.PreviewKeyDown += (_, e) =>
+            {
+                if (note.IsTrashed) return;
+                if (e.Key == VirtualKey.Enter)
+                {
+                    e.Handled = true;
+                    AddItem(note, index + 1, item.Indent);
+                }
+                else if (e.Key == VirtualKey.Back && box.Text.Length == 0 && items.Count > 1)
+                {
+                    e.Handled = true;
+                    note.RemoveItem(item);
+                    Changed(); BuildChecklist(note, items[index > 0 ? index - 1 : 1].Id);
+                }
+            };
+            var row = new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) } } };
+            Grid.SetColumn(box, 1);
+            row.Children.Add(check); row.Children.Add(box);
+            Checklist.Children.Add(row);
+            if (item.Id == focus) box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = box.Text.Length; };
+        }
+        if (note.IsTrashed) return;
+        var add = new Button { Content = "Add item", Style = (Style)Application.Current.Resources["SubtleButtonStyle"], Margin = new(0, 4, 0, 0) };
+        add.Click += (_, _) => AddItem(note, items.Count, 0);
+        Checklist.Children.Add(add);
+    }
+}

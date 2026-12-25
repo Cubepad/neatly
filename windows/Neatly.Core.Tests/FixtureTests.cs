@@ -9,7 +9,7 @@ public class FixtureTests
 {
     private const string Password = "sample-påssword"; // protects sample data only
 
-    private static string Dir
+    internal static string Dir
     {
         get
         {

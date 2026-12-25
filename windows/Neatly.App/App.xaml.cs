@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Microsoft.Windows.AppLifecycle;
 
 namespace NeatlyApp;
 
@@ -8,14 +10,29 @@ public partial class App : Application
 
     public App() => InitializeComponent();
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    [DllImport("user32.dll")] private static extern int AllowSetForegroundWindow(uint process);
+
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
-        _window = new MainWindow();
-        _window.Activate();
-        var cli = Environment.GetCommandLineArgs();
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Neatly");
+        var cli = Environment.GetCommandLineArgs()[1..];
 #if DEBUG
-        if (cli is [_, "--check", var file, var report]) { _ = EditorCheck.Run(_window, file, report); return; }
+        // Keep test notes away from real ones: --data <folder>
+        if (cli is ["--data", var other, .. var rest]) (folder, cli) = (Path.GetFullPath(other), rest);
+        if (cli is ["--check", var file, var report]) { await WindowCheck.Run(w => _window = w, file, report); return; }
 #endif
-        if (cli.Length > 1 && File.Exists(cli[1])) _ = _window.OpenAsync(cli[1]);
+        // Opening the app again shows the window that's already open.
+        var main = AppInstance.FindOrRegisterForKey(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(folder.ToUpperInvariant()))));
+        if (!main.IsCurrent)
+        {
+            _ = AllowSetForegroundWindow(main.ProcessId);
+            await main.RedirectActivationToAsync(AppInstance.GetCurrent().GetActivatedEventArgs());
+            Environment.Exit(0);
+            return;
+        }
+        _window = new MainWindow(folder);
+        main.Activated += (_, _) => _window.DispatcherQueue.TryEnqueue(_window.ComeForward);
+        _window.Activate();
+        if (cli.Length > 0 && File.Exists(cli[0])) await _window.RestoreBackup(cli[0]);
     }
 }

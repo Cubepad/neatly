@@ -1,76 +1,169 @@
+using System.Collections.ObjectModel;
+using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.Windows.Storage.Pickers;
 using Neatly.Core;
 using Windows.System;
 
 namespace NeatlyApp;
 
+/// <summary>
+/// The window: sections and labels on the left, then the list, then the open note (MainWindow.Note.cs).
+/// </summary>
 public sealed partial class MainWindow : Window
 {
-    private readonly Dictionary<Fmt, AppBarToggleButton> _buttons = [];
-    private AppBarButton _undo = null!, _redo = null!;
-    private Backup? _backup;
-    private Note? _note;
-    private string? _password;
-    private bool _loading, _dirty, _closing;
+    private enum Section { Notes, Archive, Trash, Label }
+    private enum Sort { Edited, Created, Title }
 
-    public MainWindow()
+    private readonly NoteStore? _store;
+    private readonly Preferences _prefs;
+    private readonly Dictionary<Note, NoteRow> _rows = [];
+    private ObservableCollection<NoteRow> _shown = [];
+    private readonly NavigationViewItem _notesItem = Item("Notes", "\uE70B"), _archiveItem = Item("Archive", "\uE7B8"), _trashItem = Item("Trash", "\uE74D"), _newLabelItem = Item("New label", "\uE710");
+    private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(8) };
+    private Section _section;
+    private string? _label;
+    private bool _refreshing;
+    private Action? _undoAction;
+
+    private NoteStore Store => _store!;
+    private bool Dark => Root.ActualTheme == ElementTheme.Dark;
+    private Sort SortBy => (Sort)Math.Clamp(_prefs["sort"], 0, 2);
+
+    internal NoteEditor TextEditor => Editor;
+    internal ListView List => NoteList;
+    internal TextBox NoteTitle => TitleBox;
+    internal AutoSuggestBox SearchBox => Search;
+    internal NoteStore? Notes => _store;
+
+    public MainWindow(string folder)
     {
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         AppWindow.SetIcon("Assets/AppIcon.ico");
+        _prefs = new(folder);
+        PlaceWindow();
         BuildTools();
+        try
+        {
+            _store = NoteStore.Open(folder, new WindowsKeyProtector());
+            _store.PurgeTrash();
+        }
+        catch (Exception e) when (IsStorageError(e))
+        {
+            _store?.Dispose();
+            _store = null;
+            Nav.Visibility = Search.Visibility = Visibility.Collapsed;
+            AppTitleBar.IsPaneToggleButtonVisible = false;
+            Problem.Visibility = Visibility.Visible;
+            ProblemText.Text = e.Message;
+            return;
+        }
+
         Editor.Edited += () => { if (!_loading && _note != null) { _note.Content = Editor.Text; Changed(); } };
         Editor.StateChanged += UpdateTools;
-        AppWindow.Closing += OnClosing;
-    }
-
-    internal NoteEditor TextEditor => Editor;
-    internal ListView List => NoteList;
-    internal TextBox NoteTitle => TitleBox;
-
-    private void BuildTools()
-    {
-        void Add(Fmt fmt, string glyph, string name, string font = "Segoe Fluent Icons")
+        _saveTimer.Tick += (_, _) => SaveNow();
+        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.IsOpen = false; };
+        Toast.Closed += (_, _) => _toastTimer.Stop();
+        TrashText.Text = $"Notes in the trash are deleted after {NoteStore.TrashDays} days.";
+        foreach (var (sort, text) in (ReadOnlySpan<(Sort, string)>)[(Sort.Edited, "Last edited"), (Sort.Created, "Date created"), (Sort.Title, "Title A\u2013Z")])
         {
-            var b = new AppBarToggleButton { Icon = new FontIcon { Glyph = glyph, FontFamily = new(font), FontSize = 16 }, Label = name };
-            ToolTipService.SetToolTip(b, name);
-            b.Click += (_, _) => { Editor.Toggle(fmt); UpdateTools(); };
-            _buttons[fmt] = b;
-            Tools.PrimaryCommands.Add(b);
+            var choice = new RadioMenuFlyoutItem { Text = text, GroupName = "sort", IsChecked = SortBy == sort };
+            choice.Click += (_, _) => { _prefs["sort"] = (int)sort; _prefs.Save(); Refresh(afresh: true); };
+            SortMenu.Items.Add(choice);
         }
-        const string text = "Segoe UI Variable";
-        Add(Fmt.Bold, "\uE8DD", "Bold (Ctrl+B)");
-        Add(Fmt.Italic, "\uE8DB", "Italic (Ctrl+I)");
-        Add(Fmt.Underline, "\uE8DC", "Underline (Ctrl+U)");
-        Add(Fmt.Strike, "\uEDE0", "Strikethrough");
-        Add(Fmt.Highlight, "\uE7E6", "Highlight");
-        Add(Fmt.Code, "\uE943", "Code");
-        Tools.PrimaryCommands.Add(new AppBarSeparator());
-        Add(Fmt.Heading, "H1", "Heading", text);
-        Add(Fmt.Subheading, "H2", "Subheading", text);
-        Add(Fmt.Bullet, "\uE8FD", "Bullet list");
-        Add(Fmt.Numbered, "1.", "Numbered list", text);
-        Add(Fmt.Quote, "\u201D", "Quote", text);
-        Tools.PrimaryCommands.Add(new AppBarSeparator());
-        _undo = new() { Icon = new SymbolIcon(Symbol.Undo), Label = "Undo (Ctrl+Z)" };
-        _redo = new() { Icon = new SymbolIcon(Symbol.Redo), Label = "Redo (Ctrl+Y)" };
-        _undo.Click += (_, _) => Editor.Undo();
-        _redo.Click += (_, _) => Editor.Redo();
-        Tools.PrimaryCommands.Add(_undo);
-        Tools.PrimaryCommands.Add(_redo);
+        Shortcut(VirtualKey.N, VirtualKeyModifiers.Control, () => New(false));
+        Shortcut(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => New(true));
+        Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => Search.Focus(FocusState.Keyboard));
+        Root.ActualThemeChanged += (_, _) => { Refresh(); Tint(); };
+        Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else Refresh(); };
+        AppWindow.Closing += OnClosing;
+        Tint();
+        BuildNav();
+        Refresh(afresh: true);
+        OpenFirst();
+        if (Store.Unreadable > 0) Tell(InfoBarSeverity.Warning, $"{Store.Unreadable} of your notes or labels are damaged and can't be shown. They haven't been changed.");
     }
 
-    private void UpdateTools()
+    private void Shortcut(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
     {
-        var active = Editor.Active;
-        foreach (var (fmt, b) in _buttons) b.IsChecked = active.Contains(fmt);
-        _undo.IsEnabled = Editor.CanUndo;
-        _redo.IsEnabled = Editor.CanRedo;
+        var a = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+        a.Invoked += (_, e) => { e.Handled = true; action(); };
+        Root.KeyboardAccelerators.Add(a);
+        Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+    }
+
+    // ---- The window itself -------------------------------------------------------------------
+
+    private void PlaceWindow()
+    {
+        var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+        if (AppWindow.Presenter is OverlappedPresenter p) (p.PreferredMinimumWidth, p.PreferredMinimumHeight) = ((int)(860 * scale), (int)(500 * scale));
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        int Fit(string key, int normal, int max) => Math.Min(max, _prefs[key] is > 0 and var saved ? saved : (int)(normal * scale));
+        AppWindow.Resize(new(Fit("width", 1240, area.Width), Fit("height", 800, area.Height)));
+        if (_prefs["maximized"] == 1) (AppWindow.Presenter as OverlappedPresenter)?.Maximize();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int SetForegroundWindow(nint window);
+
+    public void ComeForward()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p) p.Restore();
+        Activate();
+        _ = SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
+    }
+
+    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
+    {
+        if (!Leave())
+        {
+            e.Cancel = true;
+            if (await Ask("Close without saving?", "Your last changes couldn't be saved.", "Close anyway", ContentDialogButton.Close)) { _note = null; RequestClose(); }
+            return;
+        }
+        Finish();
+    }
+
+    /// <summary>Closes the window from code, which doesn't raise the Closing event.</summary>
+    internal void RequestClose()
+    {
+        if (Leave()) { Finish(); Close(); }
+    }
+
+    private void Finish()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter p)
+        {
+            _prefs["maximized"] = p.State == OverlappedPresenterState.Maximized ? 1 : 0;
+            if (p.State == OverlappedPresenterState.Restored) (_prefs["width"], _prefs["height"]) = (AppWindow.Size.Width, AppWindow.Size.Height);
+        }
+        _prefs.Save();
+        Store.Dispose();
+    }
+
+    private void OnPaneToggle(TitleBar sender, object args) => Nav.IsPaneOpen = !Nav.IsPaneOpen;
+
+    // ---- Telling and asking ------------------------------------------------------------------
+
+    private static bool IsStorageError(Exception e) => e is StoreException or SqliteException or IOException or UnauthorizedAccessException or CryptographicException;
+
+    /// <summary>Does something with the notes file. If that fails, says so and returns false.</summary>
+    private bool Try(Action action)
+    {
+        try { action(); return true; }
+        catch (Exception e) when (IsStorageError(e))
+        {
+            Tell(InfoBarSeverity.Error, "Couldn't save to this PC. " + (e is SqliteException { SqliteErrorCode: 13 } ? "The disk is full." : e.Message));
+            return false;
+        }
     }
 
     private void Tell(InfoBarSeverity severity, string message)
@@ -78,193 +171,338 @@ public sealed partial class MainWindow : Window
         Info.Severity = severity; Info.Message = message; Info.IsOpen = true;
     }
 
-    private void Changed()
+    private void Say(string message, Action? undo = null)
     {
-        _dirty = true;
-        SaveButton.IsEnabled = true;
-        AppTitleBar.Subtitle = "Editor prototype, unsaved changes";
-    }
-
-    // ---- Opening and saving ------------------------------------------------------------------
-
-    private async void OnOpen(object sender, RoutedEventArgs e)
-    {
-        if (!await OkToDiscard()) return;
-        var picker = new FileOpenPicker(AppWindow.Id) { FileTypeFilter = { ".json", ".neatly" } };
-        if (await picker.PickSingleFileAsync() is { } file) await OpenAsync(file.Path);
-    }
-
-    public async Task OpenAsync(string path)
-    {
-        try
+        _undoAction = undo;
+        Toast.Message = message;
+        if (undo != null)
         {
-            var bytes = await File.ReadAllBytesAsync(path);
-            string? password = null;
-            if (BackupCrypto.IsEncrypted(bytes))
+            var b = new Button { Content = "Undo" };
+            b.Click += (_, _) => { Toast.IsOpen = false; undo(); };
+            Toast.ActionButton = b;
+        }
+        else Toast.ActionButton = null;
+        Toast.IsOpen = true;
+        _toastTimer.Stop(); _toastTimer.Start();
+    }
+
+    internal void UndoLast() { Toast.IsOpen = false; _undoAction?.Invoke(); }
+
+    private async Task<bool> Ask(string title, string text, string yes, ContentDialogButton normal = ContentDialogButton.Primary) =>
+        await Show(new() { Title = title, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = yes, CloseButtonText = "Cancel", DefaultButton = normal }) == ContentDialogResult.Primary;
+
+    private bool _dialogOpen;
+    private async Task<ContentDialogResult> Show(ContentDialog dialog)
+    {
+        if (_dialogOpen) return ContentDialogResult.None; // Windows allows one at a time.
+        _dialogOpen = true;
+        if (!Root.IsLoaded) // Started with a file to open: there's nothing to show a dialog on yet.
+        {
+            var loaded = new TaskCompletionSource();
+            Root.Loaded += (_, _) => loaded.TrySetResult();
+            await loaded.Task;
+        }
+        dialog.XamlRoot = Root.XamlRoot;
+        dialog.RequestedTheme = Root.ActualTheme;
+        try { return await dialog.ShowAsync(); }
+        finally { _dialogOpen = false; }
+    }
+
+    // ---- Sections and labels -----------------------------------------------------------------
+
+    private static NavigationViewItem Item(string text, string glyph) => new() { Content = text, Icon = new FontIcon { Glyph = glyph } };
+
+    private void BuildNav()
+    {
+        _refreshing = true;
+        Nav.MenuItems.Clear();
+        _newLabelItem.SelectsOnInvoked = false;
+        foreach (var i in (object[])[_notesItem, _archiveItem, _trashItem, new NavigationViewItemSeparator()]) Nav.MenuItems.Add(i);
+        foreach (var label in Store.Labels)
+        {
+            var item = Item(label.Name, "\uE8EC");
+            item.Tag = label;
+            var rename = new MenuFlyoutItem { Text = "Rename", Icon = new FontIcon { Glyph = "\uE8AC" } };
+            var delete = new MenuFlyoutItem { Text = "Delete label", Icon = new FontIcon { Glyph = "\uE74D" } };
+            rename.Click += async (_, _) => await NameLabel(label);
+            delete.Click += async (_, _) => await DeleteLabel(label);
+            item.ContextFlyout = new MenuFlyout { Items = { rename, delete } };
+            Nav.MenuItems.Add(item);
+        }
+        Nav.MenuItems.Add(_newLabelItem);
+        Nav.SelectedItem = _section switch
+        {
+            Section.Archive => _archiveItem,
+            Section.Trash => _trashItem,
+            Section.Label => Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as Label)?.Id == _label) ?? _notesItem,
+            _ => _notesItem,
+        };
+        _refreshing = false;
+    }
+
+    private void OnNavigated(NavigationView sender, NavigationViewSelectionChangedEventArgs e)
+    {
+        if (_refreshing || e.SelectedItem is not NavigationViewItem item) return;
+        var (section, label) = item == _archiveItem ? (Section.Archive, null) : item == _trashItem ? (Section.Trash, null)
+            : item.Tag is Label l ? (Section.Label, l.Id) : (Section.Notes, (string?)null);
+        Go(section, label);
+        OpenFirst();
+    }
+
+    private void Go(Section section, string? label = null)
+    {
+        (_section, _label) = (section, label);
+        Search.Text = "";
+        Types.SelectedItem = Types.Items[0];
+        Refresh(afresh: true);
+    }
+
+    private async void OnNavInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs e)
+    {
+        if (e.InvokedItemContainer == _newLabelItem) await NameLabel(null);
+        else if (e.InvokedItemContainer == ImportItem) await PickBackup();
+        else if (e.InvokedItemContainer == ExportItem) await SaveBackup();
+    }
+
+    /// <summary>Asks for a label's name, then makes it or renames <paramref name="label"/>.</summary>
+    private async Task NameLabel(Label? label)
+    {
+        var box = new TextBox { Text = label?.Name ?? "", PlaceholderText = "Name", MaxLength = 40 };
+        AutomationProperties.SetName(box, "Label name");
+        box.SelectAll();
+        var dialog = new ContentDialog { Title = label == null ? "New label" : "Rename label", Content = box, PrimaryButtonText = label == null ? "Add" : "Rename", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary };
+        void Check()
+        {
+            var other = Store.FindLabel(box.Text);
+            dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(box.Text) && (other == null || other == label);
+            box.Description = other != null && other != label ? "There's already a label with this name." : null;
+        }
+        box.TextChanged += (_, _) => Check();
+        Check();
+        if (await Show(dialog) != ContentDialogResult.Primary) return;
+        if (Try(() => { if (label == null) Store.AddLabel(box.Text); else Store.RenameLabel(label, box.Text); })) { BuildNav(); Refresh(); }
+    }
+
+    private async Task DeleteLabel(Label label)
+    {
+        if (!await Ask($"Delete \u201C{label.Name}\u201D?", "Notes with this label are kept.", "Delete")) return;
+        if (!Try(() => Store.DeleteLabel(label))) return;
+        var here = _label == label.Id;
+        if (here) (_section, _label) = (Section.Notes, null);
+        BuildNav();
+        Refresh(afresh: here);
+    }
+
+    // ---- The list ----------------------------------------------------------------------------
+
+    private bool InSection(Note n) => _section switch
+    {
+        Section.Notes => !n.IsTrashed && !n.IsArchived,
+        Section.Archive => n.IsArchived && !n.IsTrashed,
+        Section.Trash => n.IsTrashed,
+        _ => !n.IsTrashed && n.LabelIds.Contains(_label!),
+    };
+
+    /// <summary>The notes to show, in order. The same rules as NeatlyViewModel.home on Android.</summary>
+    private List<Note> Wanted()
+    {
+        var type = Types.Items.IndexOf(Types.SelectedItem);
+        var found = Store.Notes.Where(n => InSection(n) && ((type is < 1 || n.IsChecklist == (type == 2)) && Store.Matches(n, Search.Text)
+            || n == _note && _rows.TryGetValue(n, out var row) && _shown.Contains(row))); // Don't pull the open note out from under the cursor.
+        IEnumerable<Note> sorted = _section == Section.Trash ? found.OrderByDescending(n => n.TrashedAt)
+            : SortBy == Sort.Edited ? found.OrderByDescending(n => n.UpdatedAt)
+            : SortBy == Sort.Created ? found.OrderByDescending(n => n.CreatedAt)
+            : found.OrderBy(n => string.IsNullOrWhiteSpace(n.Title) ? n.Content : n.Title, StringComparer.CurrentCultureIgnoreCase);
+        return _section is Section.Notes or Section.Label ? [.. sorted.OrderByDescending(n => n.IsPinned).ThenByDescending(n => n.IsPinned ? n.PinOrder : 0)] : [.. sorted];
+    }
+
+    /// <summary>Brings the list up to date, moving only what changed unless <paramref name="afresh"/>.</summary>
+    private void Refresh(bool afresh = false)
+    {
+        if (_store == null) return;
+        var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n)).ToList();
+        foreach (var row in wanted) row.Update(Store, Dark);
+        foreach (var gone in _rows.Keys.Except(Store.Notes).ToList()) _rows.Remove(gone);
+        _refreshing = true;
+        if (afresh || NoteList.ItemsSource == null) NoteList.ItemsSource = _shown = new(wanted);
+        else
+        {
+            var keep = wanted.ToHashSet();
+            for (var i = _shown.Count - 1; i >= 0; i--) if (!keep.Contains(_shown[i])) _shown.RemoveAt(i);
+            for (var i = 0; i < wanted.Count; i++)
             {
-                password = await AskPassword("This backup is protected with a password.", "Open");
-                if (password == null) return;
+                if (i < _shown.Count && _shown[i] == wanted[i]) continue;
+                if (_shown.IndexOf(wanted[i]) is >= 0 and var at) _shown.RemoveAt(at);
+                _shown.Insert(i, wanted[i]);
             }
-            Show(await Task.Run(() => Backup.Load(bytes, password)));
-            _password = password;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or BackupCrypto.WrongPasswordException)
-        {
-            Tell(InfoBarSeverity.Error, ex.Message);
-        }
+        NoteList.SelectedItem = _note != null && _rows.TryGetValue(_note, out var open) && _shown.Contains(open) ? open : null;
+        _refreshing = false;
+
+        SectionTitle.Text = _section switch { Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "Notes" };
+        TrashBanner.Visibility = _section == Section.Trash && wanted.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SortButton.Visibility = _section == Section.Trash ? Visibility.Collapsed : Visibility.Visible;
+        ListEmpty.Visibility = wanted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        (ListEmptyTitle.Text, ListEmptyText.Text) =
+            Search.Text.Trim() is { Length: > 0 } q ? ("Nothing matches", $"No notes here contain \u201C{q}\u201D. Try a different word.")
+            : Types.Items.IndexOf(Types.SelectedItem) == 2 ? ("No lists yet", "Press Ctrl+Shift+N to start a checklist.")
+            : _section switch
+            {
+                Section.Archive => ("Archive is empty", "Archive a note to keep it out of the way without deleting it."),
+                Section.Trash => ("Trash is empty", $"Deleted notes wait here for {NoteStore.TrashDays} days before they're gone."),
+                Section.Label => ("No notes here yet", "New notes you make here get this label automatically."),
+                _ => ("A clean slate", "Press Ctrl+N to jot something down, or restore a backup from your phone."),
+            };
     }
 
-    internal void Show(Backup backup)
+    private void OpenFirst()
     {
-        _backup = backup;
-        _dirty = false;
-        Info.IsOpen = false;
-        AppTitleBar.Subtitle = "Editor prototype";
-        SaveButton.IsEnabled = true;
-        NoteList.ItemsSource = null;
-        NoteList.Items.Clear();
-        foreach (var n in backup.Notes.Where(n => !n.IsTrashed)) NoteList.Items.Add(new ListViewItem { Tag = n, Content = Row(n) });
-        if (NoteList.Items.Count > 0) NoteList.SelectedIndex = 0;
-        else { _note = null; Page.Visibility = Tools.Visibility = Visibility.Collapsed; Empty.Visibility = Visibility.Visible; Tell(InfoBarSeverity.Informational, "There are no notes in this backup."); }
+        if (_shown.Count > 0) Open(_shown[0].Note); else Shut();
     }
 
-    private static StackPanel Row(Note n)
+    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => Refresh();
+    private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        var body = n.IsChecklist ? string.Join(", ", n.Items.Select(i => i.Text)) : RichText.Strip(n.Content.Length > 300 ? n.Content[..300] : n.Content);
-        TextBlock Line(string s, string style, double opacity) => new()
-        {
-            Text = s.ReplaceLineEndings(" "), Style = (Microsoft.UI.Xaml.Style)Application.Current.Resources[style],
-            TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Opacity = opacity,
-        };
-        return new() { Padding = new(0, 8, 0, 8), Children = { Line(n.Title.Length > 0 ? n.Title : "Untitled", "BodyStrongTextBlockStyle", 1), Line(body, "CaptionTextBlockStyle", 0.75) } };
+        if (_shown.Count == 0) return;
+        if (NoteList.SelectedItem == null) Open(_shown[0].Note);
+        NoteList.Focus(FocusState.Keyboard);
     }
-
-    private async void OnSave(object sender, RoutedEventArgs e) => await SaveCopy();
-
-    private async Task<bool> SaveCopy()
-    {
-        if (_backup == null) return false;
-        var picker = new FileSavePicker(AppWindow.Id) { SuggestedFileName = "Neatly edited" };
-        void Protected() => picker.FileTypeChoices.Add("Password-protected backup", [".neatly"]);
-        if (_password != null) Protected();
-        picker.FileTypeChoices.Add("Unencrypted backup", [".json"]);
-        if (_password == null) Protected();
-        if (await picker.PickSaveFileAsync() is not { } file) return false;
-        try
-        {
-            string? password = null;
-            if (Path.GetExtension(file.Path).Equals(".neatly", StringComparison.OrdinalIgnoreCase))
-                password = _password ?? await AskPassword("Choose a password for this backup. If you forget it, the backup can't be opened.", "Save", 8);
-            else password = "";
-            if (password == null) return false;
-            var backup = _backup;
-            await Task.Run(() => Write(backup, file.Path, password));
-            _dirty = false;
-            AppTitleBar.Subtitle = "Editor prototype";
-            Tell(InfoBarSeverity.Success, $"Saved to {file.Path}");
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Tell(InfoBarSeverity.Error, ex.Message); return false; }
-    }
-
-    /// <summary>Writes beside the target first, so a failure can't leave a half-written backup.</summary>
-    internal static void Write(Backup backup, string path, string password)
-    {
-        var temp = path + ".tmp";
-        File.WriteAllBytes(temp, backup.Save(password));
-        File.Move(temp, path, overwrite: true);
-    }
-
-    private async Task<string?> AskPassword(string message, string button, int minLength = 1)
-    {
-        var box = new PasswordBox { Header = message };
-        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "Backup password", Content = box, PrimaryButtonText = button, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary, IsPrimaryButtonEnabled = false };
-        box.PasswordChanged += (_, _) => dialog.IsPrimaryButtonEnabled = box.Password.Length >= minLength;
-        if (minLength > 1) box.PlaceholderText = $"At least {minLength} characters";
-        return await dialog.ShowAsync() == ContentDialogResult.Primary ? box.Password : null;
-    }
-
-    private async Task<bool> OkToDiscard()
-    {
-        if (!_dirty) return true;
-        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "Save your changes?", Content = "Your edits haven't been saved to a file yet.", PrimaryButtonText = "Save a copy", SecondaryButtonText = "Don't save", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary };
-        return await dialog.ShowAsync() switch
-        {
-            ContentDialogResult.Primary => await SaveCopy(),
-            ContentDialogResult.Secondary => true,
-            _ => false,
-        };
-    }
-
-    private async void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e)
-    {
-        if (!_dirty || _closing) return;
-        e.Cancel = true;
-        if (await OkToDiscard()) { _closing = true; Close(); }
-    }
-
-    // ---- The open note -----------------------------------------------------------------------
+    private void OnTypeChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) => Refresh();
 
     private void OnNoteSelected(object sender, SelectionChangedEventArgs e)
     {
-        // Refresh the row we're leaving, so the list shows its edits.
-        if (e.RemovedItems.OfType<ListViewItem>().FirstOrDefault() is { Tag: Note left } row) row.Content = Row(left);
-        if ((NoteList.SelectedItem as ListViewItem)?.Tag is not Note note) return;
-        _loading = true;
-        _note = note;
-        Empty.Visibility = Visibility.Collapsed;
-        Page.Visibility = Visibility.Visible;
-        TitleBox.Text = note.Title;
-        var text = !note.IsChecklist;
-        Tools.Visibility = Editor.Visibility = text ? Visibility.Visible : Visibility.Collapsed;
-        ChecklistScroll.Visibility = text ? Visibility.Collapsed : Visibility.Visible;
-        Info.IsOpen = false;
-        if (!text) BuildChecklist(note);
-        else if (!Editor.Load(note.Content)) Tell(InfoBarSeverity.Warning, "This note has characters this editor can't show exactly, so it's read-only here.");
-        _loading = false;
+        if (!_refreshing && NoteList.SelectedItem is NoteRow row) Open(row.Note);
     }
 
-    private void OnTitleChanged(object sender, TextChangedEventArgs e)
+    private void OnListKey(object sender, KeyRoutedEventArgs e)
     {
-        // Compare first: TextBox raises this after loading a note too.
-        if (_loading || _note == null || _note.Title == TitleBox.Text) return;
-        _note.Title = TitleBox.Text;
-        Changed();
+        if (e.Key != VirtualKey.Delete || _note == null) return;
+        e.Handled = true;
+        OnDelete(sender, e);
     }
 
-    private void BuildChecklist(Note note, string? focus = null)
+    private void OnNoteMenu(UIElement sender, ContextRequestedEventArgs e)
     {
-        Checklist.Children.Clear();
-        var items = note.Items;
-        for (var n = 0; n < items.Count; n++)
+        var note = ((e.OriginalSource as FrameworkElement)?.DataContext as NoteRow ?? (e.OriginalSource as ListViewItem)?.Content as NoteRow ?? NoteList.SelectedItem as NoteRow)?.Note;
+        if (note == null) return;
+        var menu = new MenuFlyout();
+        void Add(string text, string glyph, Action action)
         {
-            var (item, index) = (items[n], n);
-            var check = new CheckBox { IsChecked = item.Checked, MinWidth = 0, Margin = new(item.Indent * 28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            var box = new TextBox { Text = item.Text, PlaceholderText = "List item", BorderThickness = new(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), VerticalAlignment = VerticalAlignment.Center };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "List item");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, item.Text.Length > 0 ? item.Text : "List item");
-            check.Click += (_, _) => { item.Checked = check.IsChecked == true; Changed(); };
-            box.TextChanged += (_, _) => { if (item.Text != box.Text) { item.Text = box.Text; Changed(); } };
-            box.PreviewKeyDown += (_, e) =>
-            {
-                if (e.Key == VirtualKey.Enter)
-                {
-                    e.Handled = true;
-                    var added = note.InsertItem(index + 1, item.Indent);
-                    Changed(); BuildChecklist(note, added.Id);
-                }
-                else if (e.Key == VirtualKey.Back && box.Text.Length == 0 && items.Count > 1)
-                {
-                    e.Handled = true;
-                    note.RemoveItem(item);
-                    Changed(); BuildChecklist(note, items[index > 0 ? index - 1 : 1].Id);
-                }
-            };
-            var row = new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) } } };
-            Grid.SetColumn(box, 1);
-            row.Children.Add(check); row.Children.Add(box);
-            Checklist.Children.Add(row);
-            if (item.Id == focus) box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = box.Text.Length; };
+            var i = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+            i.Click += (_, _) => action();
+            menu.Items.Add(i);
         }
+        if (note.IsTrashed)
+        {
+            Add("Restore", "\uE7A7", () => Untrash(note));
+            Add("Delete forever", "\uE74D", () => _ = DeleteForever(note));
+        }
+        else
+        {
+            Add(note.IsPinned ? "Unpin" : "Pin", note.IsPinned ? "\uE77A" : "\uE718", () => SetPinned(note, !note.IsPinned));
+            Add(note.IsArchived ? "Unarchive" : "Archive", "\uE7B8", () => SetArchived(note, !note.IsArchived));
+            Add("Duplicate", "\uE8C8", () => Duplicate(note));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add("Move to trash", "\uE74D", () => Trash(note));
+        }
+        e.Handled = true;
+        if (e.TryGetPosition(sender, out var at)) menu.ShowAt(sender, at);
+        else menu.ShowAt((e.OriginalSource as FrameworkElement) ?? NoteList);
+    }
+
+    // ---- What you can do to a note ------------------------------------------------------------
+
+    private void OnNew(SplitButton sender, SplitButtonClickEventArgs args) => New(false);
+    private void OnNewNote(object sender, RoutedEventArgs e) => New(false);
+    private void OnNewList(object sender, RoutedEventArgs e) => New(true);
+
+    internal void New(bool checklist)
+    {
+        if (_dialogOpen || !Leave()) return;
+        if (_section is Section.Archive or Section.Trash) { _section = Section.Notes; BuildNav(); }
+        Go(_section, _label);
+        Open(Store.Create(checklist, _label));
+        TitleBox.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>Changes a note, then updates everything on screen that shows it.</summary>
+    private bool Act(Note note, Action change)
+    {
+        // Moving a note away closes it, and closing an empty note removes it.
+        if (!Try(change)) return false;
+        if (note == _note && !InSection(note))
+        {
+            var at = Math.Max(0, _shown.ToList().FindIndex(r => r.Note == note));
+            if (!Leave()) return false;
+            Refresh();
+            if (_shown.Count > 0) Open(_shown[Math.Min(at, _shown.Count - 1)].Note); else Shut();
+        }
+        else { Refresh(); if (note == _note) ShowState(); }
+        return true;
+    }
+
+    internal void SetPinned(Note note, bool pinned) => Act(note, () => Store.SetPinned(note, pinned));
+
+    internal void SetArchived(Note note, bool archived)
+    {
+        var (pinned, was) = (note.IsPinned, note.IsArchived);
+        if (Act(note, () => Store.SetArchived(note, archived))) Say(archived ? "Note archived" : "Note unarchived", () => PutBack(note, pinned, was));
+    }
+
+    internal void Trash(Note note)
+    {
+        var (pinned, archived) = (note.IsPinned, note.IsArchived);
+        if (note.IsBlank) { if (note == _note && Leave()) { Refresh(); OpenFirst(); } return; }
+        if (Act(note, () => Store.Trash(note))) Say("Note moved to trash", () => PutBack(note, pinned, archived));
+    }
+
+    internal void Untrash(Note note)
+    {
+        if (Act(note, () => Store.Untrash(note))) Say("Note restored");
+    }
+
+    private void PutBack(Note note, bool pinned, bool archived)
+    {
+        if (!Store.Notes.Contains(note) || !Try(() => Store.PutBack(note, pinned, archived))) return;
+        Refresh();
+        if (InSection(note)) Open(note);
+    }
+
+    internal async Task DeleteForever(Note note)
+    {
+        if (await Ask("Delete this note forever?", "You can't undo this.", "Delete")) Remove(note);
+    }
+
+    internal void Remove(Note note)
+    {
+        var at = Math.Max(0, _shown.ToList().FindIndex(r => r.Note == note));
+        if (!Try(() => Store.DeleteForever(new[] { note }))) return;
+        if (note != _note) { Refresh(); return; }
+        Shut(); Refresh();
+        if (_shown.Count > 0) Open(_shown[Math.Min(at, _shown.Count - 1)].Note);
+    }
+
+    private async void OnEmptyTrash(object sender, RoutedEventArgs e)
+    {
+        var count = Store.Notes.Count(n => n.IsTrashed);
+        if (!await Ask("Empty the trash?", $"{(count == 1 ? "1 note" : $"{count} notes")} will be deleted. You can't undo this.", "Empty trash")) return;
+        if (!Leave() || !Try(Store.EmptyTrash)) return;
+        Refresh(); OpenFirst();
+    }
+
+    internal void Duplicate(Note note)
+    {
+        if (!Try(() => { Store.Save(note); note = Store.Duplicate(note); })) return;
+        Refresh();
+        Open(note);
+    }
+
+    private void Tint() => Paper.Background = (_note != null ? Palette.Brush(_note.Color, Dark) : null) ?? Themed("LayerFillColorDefaultBrush");
+
+    private Brush? Themed(string key)
+    {
+        // Resources looked up in code follow the app's theme, not this window's.
+        var themes = Application.Current.Resources.MergedDictionaries[0].ThemeDictionaries;
+        return Palette.HighContrast ? null : themes.TryGetValue(Dark ? "Default" : "Light", out var d) && d is ResourceDictionary r && r.TryGetValue(key, out var b) ? b as Brush : null;
     }
 }

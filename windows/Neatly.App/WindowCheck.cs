@@ -1,0 +1,228 @@
+#if DEBUG
+using System.Diagnostics;
+using System.Text;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Neatly.Core;
+using Windows.System;
+
+namespace NeatlyApp;
+
+/// <summary>
+/// Drives the real window, with its own temporary notes, and writes a report: Neatly.exe --check notes.json report.txt
+/// This covers what unit tests can't, such as whether Windows' text box really keeps Neatly's text intact.
+/// </summary>
+internal static class WindowCheck
+{
+    public static async Task Run(Action<MainWindow> opened, string file, string report)
+    {
+        // Written line by line, so a hang shows where it happened.
+        using var log = new StreamWriter(report) { AutoFlush = true }; var failed = 0;
+        void Check(string name, object? expected, object? actual)
+        {
+            var ok = Equals(expected, actual);
+            if (!ok) failed++;
+            log.WriteLine($"{(ok ? "ok  " : "FAIL")} {name}{(ok ? "" : $"\n       expected {Show(expected)}\n       actual   {Show(actual)}")}");
+        }
+        static string Show(object? o) => System.Text.Json.JsonSerializer.Serialize(o?.ToString());
+        static string Contents(MainWindow w) => System.Text.RegularExpressions.Regex.Replace(Encoding.UTF8.GetString(w.Notes!.Export().Save()), "\"exportedAt\": \\d+", "");
+        var folders = new List<string>();
+        MainWindow Start(string? folder = null)
+        {
+            if (folder == null) folders.Add(folder = Path.Combine(Path.GetTempPath(), "neatly-check-" + Guid.NewGuid()));
+            var w = new MainWindow(folder); opened(w); w.Activate();
+            return w;
+        }
+        var window = Start();
+        var e = window.TextEditor;
+        async Task Settle() { await Task.Delay(30); }
+        async Task Type(string s)
+        {
+            foreach (var c in s) { e.Box.Document.Selection.TypeText(c == '\n' ? "\r" : c.ToString()); await Settle(); }
+        }
+        async Task At(int start, int end) { e.Box.Document.Selection.SetRange(start, end); await Settle(); }
+
+        try
+        {
+            var backup = Backup.Load(File.ReadAllBytes(file));
+            window.Import(backup);
+            await Task.Delay(500);
+            Check("every note is restored", backup.Notes.Count, window.Notes!.Notes.Count);
+            var original = Contents(window);
+            for (var i = 0; i < window.List.Items.Count; i++) { window.List.SelectedIndex = i; await Task.Delay(100); }
+            Check("viewing every note changes nothing", original, Contents(window));
+
+            window.List.SelectedIndex = 0; await Task.Delay(200);
+            foreach (var n in backup.Notes.Where(n => !n.IsChecklist))
+            {
+                Check($"box holds '{n.Title}' exactly", true, e.Load(n.Content)); await Settle();
+                Check($"text of '{n.Title}' reads back", n.Content, e.Text);
+                e.Box.Document.GetText(TextGetOptions.NoHidden, out var seen);
+                var markers = new[] { "**", "==", "~~", "__", "[[", "# " }.Where(m => seen.Contains(m, StringComparison.Ordinal));
+                Check($"markers hidden in '{n.Title}'", "", string.Join(" ", markers));
+            }
+
+            e.Load("say **bold** ok"); await At(10, 10); await Type("er");
+            Check("typing at the end of bold stays bold", "say **bolder** ok", e.Text);
+            await At(0, 0); await Type("I ");
+            Check("typing at the start", "I say **bolder** ok", e.Text);
+
+            e.Load("# Title"); await At(0, 0); await Type("My ");
+            Check("typing at the start of a heading", "# My Title", e.Text);
+
+            e.Load("one two"); await At(4, 7); e.Toggle(Fmt.Bold); await Settle();
+            Check("bold a selection", "one **two**", e.Text);
+            e.Toggle(Fmt.Bold); await Settle();
+            Check("unbold it", "one two", e.Text);
+            e.Undo(); e.Undo(); await Settle();
+            Check("undo twice", "one two", e.Text);
+            e.Redo(); await Settle();
+            Check("redo", "one **two**", e.Text);
+
+            e.Load("a "); await At(2, 2); e.Toggle(Fmt.Bold); await Settle(); await Type("hi"); 
+            Check("press bold, then type", "a **hi**", e.Text);
+            e.Press(VirtualKey.Back); e.Press(VirtualKey.Back); await Settle();
+            Check("backspace the bold word", "a ****", e.Text);
+            e.Press(VirtualKey.Back); await Settle();
+            Check("backspace the empty bold", "a ", e.Text);
+
+            e.Load("- one"); await At(5, 5); await Type("\ntwo\n");
+            Check("enter continues a list", "- one\n- two\n- ", e.Text);
+            await Type("\n");
+            Check("enter on an empty item ends it", "- one\n- two\n", e.Text);
+            await Type("after");
+            Check("typing after a list", "- one\n- two\nafter", e.Text);
+            e.Load("1. one"); await At(6, 6); await Type("\ntwo");
+            Check("enter continues numbers", "1. one\n2. two", e.Text);
+
+            e.Load("- item"); await At(2, 2); e.Press(VirtualKey.Back); await Settle();
+            Check("backspace at the start of a bullet", "item", e.Text);
+            e.Load("a **b** c"); await At(0, 0);
+            var stops = new List<int> { e.Value.Start };
+            for (var i = 0; i < 6; i++) { e.Press(VirtualKey.Right); stops.Add(e.Value.Start); }
+            Check("right arrow skips hidden markers", "0 1 2 5 8 9 9", string.Join(" ", stops));
+            stops = [];
+            for (var i = 0; i < 6; i++) { e.Press(VirtualKey.Left); stops.Add(e.Value.Start); }
+            Check("left arrow skips hidden markers", "8 5 2 1 0 0", string.Join(" ", stops));
+            e.Load("x😀**👨‍👩‍👧**"); await At(e.Value.Text.Length, e.Value.Text.Length); e.Press(VirtualKey.Back); await Settle();
+            Check("backspace a joined emoji", "x😀****", e.Text);
+
+            e.Load("one\r\ntwo\r\n# three"); await At(7, 7); await Type("!");
+            Check("other line endings survive an edit", "one\r\ntwo!\r\n# three", e.Text);
+
+            // The app itself. The steps above wrote their test text into the open note, so start afresh.
+            var first = window;
+            window = Start(); e = window.TextEditor;
+            window.Import(Backup.Load(File.ReadAllBytes(file))); await Task.Delay(300);
+            var store = window.Notes!; var folder = folders[^1];
+            string Rows() => string.Join("|", window.List.Items.Cast<NoteRow>().Select(r => r.Title));
+            var start = Rows();
+            var lisbon = window.OpenNote!;
+            Check("the first note opens", store.Notes.Single(n => n.IsPinned).Title, lisbon.Title);
+            window.NoteTitle.Text = "New title"; await At(2, 2); await Type("Our ");
+            foreach (var theme in (ElementTheme[])[ElementTheme.Light, ElementTheme.Dark])
+            {
+                ((FrameworkElement)window.Content).RequestedTheme = theme; await Task.Delay(150);
+                Check($"{theme} theme keeps the text", true, e.Text.StartsWith("# Our Plan\n", StringComparison.Ordinal));
+            }
+            await Task.Delay(900);
+            Check("it saves itself", false, lisbon.Dirty);
+            Check("the list shows the new title", true, Rows().StartsWith("New title|", StringComparison.Ordinal));
+
+            window.New(false); await Task.Delay(100);
+            var count = store.Notes.Count;
+            window.New(false); await Task.Delay(100);
+            Check("an empty note isn't kept", count, store.Notes.Count);
+            window.NoteTitle.Text = "Groceries"; await At(0, 0); await Type("oat milk"); await Task.Delay(900);
+            var mine = window.OpenNote!;
+            Check("new note", ("Groceries", "oat milk", false), (mine.Title, mine.Content, mine.Dirty));
+
+            window.SearchBox.Text = "OAT"; await Task.Delay(300);
+            Check("search", "Groceries", Rows());
+            window.SearchBox.Text = "nothing has this"; await Task.Delay(300);
+            Check("searching doesn't close the open note", (mine, "Groceries"), (window.OpenNote, Rows()));
+            window.SearchBox.Text = ""; await Task.Delay(300);
+            Check("clearing the search shows everything", "New title|Groceries|Packing", Rows());
+
+            window.SetPinned(mine, true); await Task.Delay(100);
+            Check("pinned notes come first", "Groceries|New title|Packing", Rows());
+            Check("pinning keeps it open", mine, window.OpenNote);
+            window.Trash(mine); await Task.Delay(100);
+            Check("trash takes it off the list and opens the next", ("New title|Packing", lisbon), (Rows(), window.OpenNote));
+            window.UndoLast(); await Task.Delay(100);
+            Check("undo brings it back, still pinned", ("Groceries|New title|Packing", mine), (Rows(), window.OpenNote));
+            window.SetArchived(mine, true); await Task.Delay(100);
+            Check("archive", "New title|Packing", Rows());
+            window.UndoLast(); window.Trash(mine); await Task.Delay(100);
+            window.Remove(mine); await Task.Delay(100);
+            Check("delete forever", false, store.Notes.Contains(mine));
+
+            window.New(true); await Task.Delay(100);
+            window.NoteTitle.Text = "Two\nlines"; await Task.Delay(900);
+            var list = window.OpenNote!;
+            window.List.SelectedIndex = window.List.Items.Count - 1; await Task.Delay(100);
+            Check("a checklist with a two-line title", ("Two\nlines", true, 1), (list.Title, list.IsChecklist, list.Items.Count));
+
+            // Empty a note, then use its history: it must not be deleted on the way.
+            window.Open(lisbon); await Task.Delay(100);
+            var version = store.Versions(lisbon)[0];
+            window.NoteTitle.Text = ""; await At(0, e.Value.Text.Length); e.Box.Document.Selection.SetText(TextSetOptions.None, ""); await Settle();
+            Check("the note is empty", true, lisbon.IsBlank);
+            window.RestoreVersion(lisbon, version); await Task.Delay(200);
+            Check("an earlier version comes back", ("Weekend in Lisbon ✈️", true, true), (lisbon.Title, store.Notes.Contains(lisbon), e.Text.StartsWith("# Plan\n", StringComparison.Ordinal)));
+
+            // Close with an edit that hasn't been saved yet, and open the same notes again.
+            window.NoteTitle.Text = "Last words"; await Settle();
+            var expected = Contents(window).Replace(lisbon.UpdatedAt.ToString(), "");
+            var problem = new MainWindow(folder);
+            Check("a second copy can't open the same notes", null, problem.Notes);
+            problem.Close();
+            window.RequestClose(); await Task.Delay(500);
+            window = Start(folder); e = window.TextEditor; await Task.Delay(500);
+            Check("everything is there after closing and reopening", expected, Contents(window).Replace(lisbon.UpdatedAt.ToString(), ""));
+            Check("including the last edit", true, window.Notes!.Notes.Any(n => n.Title == "Last words"));
+
+            // A year-long journal: styling must keep up with typing.
+            window.New(false); await Task.Delay(100);
+            var big = string.Concat(Enumerable.Repeat("## Day\n- **bold** item with ==high== and [[Link]]\nPlain line of text here, see a.com.\n", 2000));
+            var clock = Stopwatch.StartNew();
+            Check($"long note ({big.Length} characters) loads", true, e.Load(big));
+            log.WriteLine($"     load {clock.ElapsedMilliseconds} ms");
+            await At(big.Length / 2, big.Length / 2);
+            var mid = e.Value.Start; clock.Restart();
+            for (var i = 1; i <= 20; i++)
+            {
+                e.Box.Document.Selection.TypeText("z");
+                while (e.Value.Text.Length < big.Length + i && clock.ElapsedMilliseconds < 20_000) await Task.Delay(1);
+            }
+            log.WriteLine($"     type in the middle {clock.ElapsedMilliseconds / 20.0} ms per key");
+            await Task.Delay(300);
+            Check("long note edit is exact", big.Insert(mid, new string('z', 20)), e.Text);
+
+            // Thousands of notes: the list must keep up too.
+            var many = new System.Text.Json.Nodes.JsonArray();
+            for (var i = 0; i < 5000; i++) many.Add(new System.Text.Json.Nodes.JsonObject { ["title"] = $"Note {i}", ["content"] = $"Line one of **note** {i}\nand some more words", ["updatedAt"] = 1_700_000_000_000 + i, ["createdAt"] = 1_700_000_000_000 + i });
+            var crowd = Backup.Load(Encoding.UTF8.GetBytes(new System.Text.Json.Nodes.JsonObject { ["app"] = "neatly", ["notes"] = many }.ToJsonString()));
+            clock.Restart(); window.Import(crowd);
+            log.WriteLine($"     restore 5000 notes {clock.ElapsedMilliseconds} ms"); await Task.Delay(500);
+            clock.Restart(); window.SearchBox.Text = "note 4999"; await Task.Delay(1);
+            while (window.List.Items.Count > 2 && clock.ElapsedMilliseconds < 20_000) await Task.Delay(1);
+            log.WriteLine($"     search them {clock.ElapsedMilliseconds} ms");
+            clock.Restart(); window.SearchBox.Text = ""; while (window.List.Items.Count < 5000 && clock.ElapsedMilliseconds < 20_000) await Task.Delay(1);
+            log.WriteLine($"     clear the search {clock.ElapsedMilliseconds} ms");
+            window.NoteTitle.Text = "Quick"; await Settle(); clock.Restart(); window.SaveNow();
+            log.WriteLine($"     save one note {clock.ElapsedMilliseconds} ms");
+            window.RequestClose(); await Task.Delay(100);
+            clock.Restart(); window = Start(folder);
+            log.WriteLine($"     open the app with them {clock.ElapsedMilliseconds} ms"); await Task.Delay(300);
+            Check("all of them are there", true, window.Notes!.Notes.Count > 5000);
+            window.RequestClose(); first.RequestClose(); // The app ends with its last window, so that one stays until now.
+        }
+        catch (Exception ex) { failed++; log.WriteLine("FAIL " + ex); }
+        foreach (var f in folders) try { Directory.Delete(f, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.WriteLine($"     left behind: {f}"); }
+        log.WriteLine(failed == 0 ? "ALL PASSED" : $"{failed} FAILED");
+        log.Flush();
+        Environment.Exit(failed == 0 ? 0 : 1);
+    }
+}
+#endif
