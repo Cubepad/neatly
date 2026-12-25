@@ -23,7 +23,10 @@ import com.example.neatly.widget.toggleParams
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -188,6 +191,26 @@ class NotePhotosTest {
         val empty = ImageStore.file(app, "empty-test.img").apply { createNewFile() }
         try { assertNull(ImageStore.copy(app, empty.name)) } finally { empty.delete() }
         assertEquals(before, ImageStore.dir(app).list()!!.toSet())
+    }
+
+    /** Tidying up runs shortly after the app opens, when photos may already be being added or locked. */
+    @Test fun tidyingUpLeavesPhotosBeingWrittenAlone() = runBlocking {
+        val made = mutableListOf<String?>()
+        val tidying = launch(Dispatchers.IO) { while (isActive) ImageStore.cleanup(app, emptySet()) }
+        try {
+            repeat(60) { made += ImageStore.importBitmap(app, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)) }
+            assertEquals("photos lost", 0, made.count { it == null })
+            assertTrue(ImageStore.moveTo(app, made.filterNotNull(), vault = true))
+        } finally {
+            tidying.cancelAndJoin()
+            made.filterNotNull().forEach { ImageStore.file(app, it).delete() }
+        }
+    }
+
+    @Test fun tidyingUpRemovesOldUnfinishedPhotos() = runBlocking {
+        val old = ImageStore.file(app, "old-test.img.tmp").apply { writeText("x"); setLastModified(System.currentTimeMillis() - 2 * 3_600_000L) }
+        ImageStore.cleanup(app, emptySet())
+        assertFalse(old.exists())
     }
 
     // ---- Duplicating and combining ------------------------------------------------------------

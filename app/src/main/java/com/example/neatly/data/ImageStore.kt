@@ -224,7 +224,8 @@ object ImageStore {
         dir(context).listFiles()?.forEach { f ->
             if (f.name !in referenced && f.lastModified() < cutoff) f.delete()
             if (f.length() == 0L && f.lastModified() < System.currentTimeMillis() - 60_000) f.delete()
-            if (f.name.endsWith(".tmp")) f.delete()
+            // Left over from a write that was cut short. A newer one may still be being written.
+            if (f.name.endsWith(".tmp") && f.lastModified() < System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1)) f.delete()
         }
         // Decrypted copies made for sharing shouldn't linger.
         File(context.cacheDir, "shared").listFiles()?.forEach { if (it.lastModified() < System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1)) it.delete() }
