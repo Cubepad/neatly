@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.neatly.data.ChecklistItem
 import com.example.neatly.data.ImageStore
 import com.example.neatly.data.Note
 import com.example.neatly.security.Crypto
@@ -510,5 +511,125 @@ class NotePhotosTest {
         assertEquals("after", repo.get(a.id)!!.content)
         assertLockedAway(repo.get(a.id)!!, bytes)
         assertEquals("a locked note keeps no readable history", 0, repo.history(a.id).first().size)
+    }
+
+    // ---- Other changes from the list while the note is open -----------------------------------
+
+    /** Runs an action that shows no message, and waits until it's stored. */
+    private suspend fun quietly(id: Long, stored: (Note) -> Boolean, action: NeatlyViewModel.() -> Unit) = withTimeout(15_000) {
+        withContext(Dispatchers.Main) { vm.action() }
+        repo.allNotes.first { all -> all.any { it.id == id && stored(it) } }
+        Unit
+    }
+
+    @Test fun typingKeepsTheColourLabelAndPinChosenInTheList() = runBlocking {
+        val a = note("A")
+        val editor = editor(a)
+        withTimeout(5_000) { vm.home.first { h -> h.all.any { it.id == a.id } } }
+        quietly(a.id, { it.colorKey == "mint" }) { setColor("mint", listOf(a)) }
+        quietly(a.id, { 7L in it.labelIds }) { toggleSelect(a.id); toggleLabelOnSelection(7L) }
+        doing { togglePin(listOf(a)) }
+        editor.type { setContent("after") }
+        editor.save()
+        val now = stored(a.id)
+        assertEquals("after", now.content)
+        assertEquals("mint", now.colorKey)
+        assertEquals(listOf(7L), now.labelIds)
+        assertTrue(now.isPinned)
+        assertEquals("the open note shows it too", "mint", editor.note.value.colorKey)
+    }
+
+    @Test fun undoingInTheEditorKeepsTheColourChosenInTheList() = runBlocking {
+        val a = note("A")
+        val editor = editor(a)
+        editor.type { setContent("typed") }
+        quietly(a.id, { it.colorKey == "mint" }) { setColor("mint", listOf(a)) }
+        editor.type { undo() }
+        editor.save()
+        assertEquals("", stored(a.id).content)
+        assertEquals("mint", stored(a.id).colorKey)
+    }
+
+    @Test fun aChangeFromTheListKeepsTextTheListHasNotSeenYet() = runBlocking {
+        val a = note("A")
+        val editor = editor(a)
+        editor.type { setContent("saved") }
+        editor.save()
+        quietly(a.id, { it.colorKey == "mint" }) { setColor("mint", listOf(a)) }
+        assertEquals("saved", stored(a.id).content)
+        editor.type { setContent("waiting") }
+        quietly(a.id, { it.colorKey == "rose" }) { setColor("rose", listOf(a)) }
+        assertEquals("waiting", stored(a.id).content)
+    }
+
+    @Test fun anItemTickedInTheListStaysTicked() = runBlocking {
+        val id = repo.save(Note(title = "A", isChecklist = true, items = listOf(ChecklistItem("1", "one"), ChecklistItem("2", "two")))).also { created += it }
+        val a = repo.get(id)!!
+        val editor = editor(a)
+        quietly(id, { it.items[0].checked }) { toggleChecklistItem(a, "1") }
+        editor.type { setItemText("2", "changed") }
+        editor.save()
+        assertEquals(listOf(true to "one", false to "changed"), stored(id).items.map { it.checked to it.text })
+        editor.type { undo() }
+        editor.save()
+        assertEquals(listOf(true to "one", false to "two"), stored(id).items.map { it.checked to it.text })
+    }
+
+    @Test fun reorderingPinnedNotesKeepsTheOrderAndTheirText() = runBlocking {
+        val a = note("A"); val b = note("B")
+        doing { togglePin(listOf(a, b)) }
+        val editor = editor(a)
+        editor.type { setContent("waiting") }
+        quietly(b.id, { it.pinOrder > runBlocking { repo.get(a.id)!!.pinOrder } }) { reorderPinned(listOf(b, a)) }
+        editor.type { setContent("after"); undo() }
+        editor.save()
+        assertTrue(stored(b.id).pinOrder > stored(a.id).pinOrder)
+        assertTrue(stored(a.id).isPinned)
+        assertEquals("", stored(a.id).content)
+    }
+
+    @Test fun undoingACombineBringsBackTheOriginals() = runBlocking {
+        val a = note("First"); val b = note("Second")
+        val editor = editor(a)
+        val message = withTimeout(15_000) {
+            val next = async(Dispatchers.Main, CoroutineStart.UNDISPATCHED) { vm.messages.first() }
+            withContext(Dispatchers.Main) { vm.merge(listOf(a, b)) }
+            next.await()
+        }
+        assertTrue(stored(a.id).isTrashed && stored(b.id).isTrashed)
+        quietly(b.id, { !it.isTrashed }) { message.onUndo!!() }
+        editor.type { setContent("after") }
+        editor.save()
+        assertFalse(stored(a.id).isTrashed)
+        assertEquals("after", stored(a.id).content)
+        withTimeout(5_000) { repo.allNotes.first { all -> all.none { it.title == "First" && it.id != a.id } } }
+        Unit
+    }
+
+    /** The list's copy can be from before the note was locked. */
+    @Test fun aChangeFromTheListNeverUndoesALock() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red); note("B", red)
+        doing { lockNotes(listOf(a)) }
+        doing { archive(listOf(a)) }
+        assertTrue(stored(a.id).isArchived)
+        assertLockedAway(repo.get(a.id)!!, bytes)
+    }
+
+    @Test fun undoingAListActionOnlyPutsBackWhatItChanged() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red); note("B", red)
+        val editor = editor(a)
+        val message = withTimeout(15_000) {
+            val next = async(Dispatchers.Main, CoroutineStart.UNDISPATCHED) { vm.messages.first() }
+            withContext(Dispatchers.Main) { vm.archive(listOf(a)) }
+            next.await()
+        }
+        editor.type { setContent("after") }
+        assertTrue(editor.lock(true))
+        quietly(a.id, { !it.isArchived }) { undo(message.undo!!) }
+        assertEquals("after", repo.get(a.id)!!.content)
+        assertLockedAway(repo.get(a.id)!!, bytes)
+        assertFalse(editor.note.value.isArchived)
     }
 }

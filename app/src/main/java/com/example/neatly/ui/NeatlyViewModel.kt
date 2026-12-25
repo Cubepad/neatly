@@ -524,17 +524,18 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun now() = System.currentTimeMillis()
 
+    /** Makes the change [f] to notes; see [NoteLocks.edit] for what it may do. */
     private fun mutate(targets: List<Note>, message: String?, undoable: Boolean = true, keepSelection: Boolean = false, f: (Note) -> Note) {
         if (targets.isEmpty()) return
         viewModelScope.launch {
-            try {
-                repository.update(targets.map(f))
+            val before = try {
+                NoteLocks.edit(repository, targets.map { it.id }, f)
             } catch (e: com.example.neatly.security.VaultLockedException) {
                 _messages.emit(UiMessage("Unlock your locked notes first"))
                 return@launch
             }
             if (!keepSelection) clearSelection()
-            if (message != null) _messages.emit(UiMessage(message, if (undoable) targets else null))
+            if (message != null) _messages.emit(UiMessage(message, if (undoable) before else null))
         }
     }
 
@@ -559,8 +560,9 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun trash(targets: List<Note> = selectedNotes()) {
         closePaneFor(targets)
+        val at = now()
         mutate(targets, "${plural(targets.size, "Note")} moved to trash") {
-            it.copy(isTrashed = true, trashedAt = now(), isPinned = false)
+            it.copy(isTrashed = true, trashedAt = at, isPinned = false)
         }
     }
 
@@ -571,16 +573,17 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePin(targets: List<Note> = selectedNotes()) {
         val pin = targets.any { !it.isPinned }
+        val at = now()
         mutate(targets, if (pin) "Pinned" else "Unpinned", undoable = false) {
-            it.copy(isPinned = pin, isArchived = if (pin) false else it.isArchived, pinOrder = if (pin && !it.isPinned) now() else it.pinOrder)
+            it.copy(isPinned = pin, isArchived = if (pin) false else it.isArchived, pinOrder = if (pin && !it.isPinned) at else it.pinOrder)
         }
     }
 
     /** Saves the order of pinned notes, first in [ordered] shown first. */
     fun reorderPinned(ordered: List<Note>) {
         val base = now()
-        val changed = ordered.mapIndexedNotNull { i, n -> (base - i).let { o -> n.copy(pinOrder = o) } }
-        viewModelScope.launch { repository.update(changed) }
+        val order = ordered.withIndex().associate { (i, n) -> n.id to base - i }
+        viewModelScope.launch { NoteLocks.edit(repository, order.keys) { it.copy(pinOrder = order[it.id] ?: it.pinOrder) } }
     }
 
     fun setColor(key: String, targets: List<Note> = selectedNotes()) =
@@ -654,7 +657,8 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
                 NotePhotos.delete(getApplication(), photos.names)
                 _messages.emit(UiMessage("Unlock your locked notes first")); return@launch
             }
-            repository.update(ordered.map { it.copy(isTrashed = true, trashedAt = now(), isPinned = false) })
+            val at = now()
+            val before = NoteLocks.edit(repository, ordered.map { it.id }) { it.copy(isTrashed = true, trashedAt = at, isPinned = false) }
             clearSelection()
             // If one of them was open beside the list, show the merged note there instead.
             val open = backStack.lastOrNull() as? Screen.Editor
@@ -662,7 +666,7 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
             val problem = if (photos.missed > 0) ", but ${photosNotCopied(photos.missed)}. The originals are in the trash." else ""
             _messages.emit(UiMessage("${ordered.size} notes merged$problem", onUndo = {
                 viewModelScope.launch {
-                    repository.restore(ordered)
+                    putBack(before)
                     repository.get(id)?.let { repository.deleteForever(listOf(it)) }
                 }
             }))
@@ -685,7 +689,22 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun undo(snapshot: List<Note>) {
-        viewModelScope.launch { repository.restore(snapshot) }
+        viewModelScope.launch { putBack(snapshot) }
+    }
+
+    /** Undoes a list action. Only what those change is put back, so text or a lock changed since is kept. */
+    private suspend fun putBack(snapshot: List<Note>) {
+        val olds = snapshot.associateBy { it.id }
+        val found = NoteLocks.edit(repository, olds.keys) {
+            val old = olds.getValue(it.id)
+            it.copy(
+                isArchived = old.isArchived, isTrashed = old.isTrashed, trashedAt = old.trashedAt,
+                isPinned = old.isPinned && !it.isLocked, pinOrder = old.pinOrder,
+                reminderAt = old.reminderAt, reminderRepeat = old.reminderRepeat,
+            )
+        }
+        val deleted = olds.keys - found.map { it.id }.toSet()
+        if (deleted.isNotEmpty()) repository.restore(deleted.map(olds::getValue))
     }
 
     /** Runs the user's configured swipe action, adapting it to the current section. */
@@ -706,8 +725,14 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearReminder(note: Note) = mutate(listOf(note), "Reminder removed") { it.copy(reminderAt = null) }
 
-    fun toggleChecklistItem(note: Note, itemId: String) = mutate(listOf(note), null) { n ->
-        n.copy(items = n.items.toggled(itemId), updatedAt = now())
+    fun toggleChecklistItem(note: Note, itemId: String) {
+        val item = note.items.firstOrNull { it.id == itemId } ?: return
+        val at = now()
+        mutate(listOf(note), null) { n ->
+            // Sets the tick to what was tapped, rather than flipping whatever each copy has.
+            if (n.items.none { it.id == itemId && it.checked == item.checked }) n
+            else n.copy(items = n.items.toggled(itemId), updatedAt = at)
+        }
     }
 
     // ---- Labels ---------------------------------------------------------------------------

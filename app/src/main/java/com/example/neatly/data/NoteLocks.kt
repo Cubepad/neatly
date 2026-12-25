@@ -24,12 +24,15 @@ interface OpenNote {
 
     /** The note was locked or unlocked as [stored]. [renamed] has the new names of its photos by old name. */
     fun lockChanged(stored: Note, renamed: Map<String, String>)
+
+    /** [change] was made to the stored note from somewhere else, such as the list. */
+    fun changedElsewhere(change: (Note) -> Note)
 }
 
 /**
- * The one place notes are locked and unlocked, whether from the list or the editor. A note can be
- * open in an editor meanwhile, so every editor saves through here too, and is told about the change:
- * otherwise its next save would bring back the old lock state and photo names.
+ * The one place notes are locked and unlocked, whether from the list or the editor, and where the
+ * list makes its other changes. A note can be open in an editor meanwhile, so every editor saves
+ * through here too, and is told about the change: otherwise its next save would undo it.
  *
  * Use from the main thread only.
  */
@@ -65,6 +68,24 @@ object NoteLocks {
                 // Anything typed since is still in the editors, and is saved with the new lock state.
                 editors.filter { it.openId == noteId }.forEach { it.lockChanged(changed, renamed) }
                 true
+            }
+        }
+
+    /**
+     * Makes a change to notes from outside the editor. It's made to each note as it's stored now, not
+     * to the caller's copy, which can be behind. An open editor makes the same [change] to its own
+     * copy and undo steps, so it should only touch what the action is about, and give the same result
+     * if the note already has it. Returns the notes as they were.
+     */
+    suspend fun edit(repository: NotesRepository, noteIds: Collection<Long>, change: (Note) -> Note): List<Note> =
+        withContext(NonCancellable) {
+            holding {
+                val ids = noteIds.toSet()
+                editors.filter { it.openId in ids }.forEach { it.saveWaiting() }
+                val before = ids.mapNotNull { repository.get(it) }
+                if (before.isNotEmpty()) repository.update(before.map(change))
+                editors.filter { it.openId in ids }.forEach { it.changedElsewhere(change) }
+                before
             }
         }
 }
