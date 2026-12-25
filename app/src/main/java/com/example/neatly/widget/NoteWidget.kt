@@ -57,11 +57,12 @@ import androidx.glance.unit.ColorProvider as GlanceColor
 import com.example.neatly.R
 import com.example.neatly.data.ChecklistItem
 import com.example.neatly.data.Note
+import com.example.neatly.data.NoteLocks
 import com.example.neatly.data.NotesRepository
 import com.example.neatly.data.RichText
 import com.example.neatly.data.SettingsStore
 import com.example.neatly.data.groups
-import com.example.neatly.data.toggled
+import com.example.neatly.data.withTick
 import com.example.neatly.ui.components.daysUntil
 import com.example.neatly.ui.components.dueLabel
 import com.example.neatly.ui.theme.noteColorFor
@@ -382,7 +383,10 @@ class ToggleItemAction : ActionCallback {
         val repo = NotesRepository(context)
         val note = repo.get(noteId) ?: return
         if (note.isLocked || note.isTrashed) return
-        // The widgets follow the notes as they change, so they redraw on their own.
-        repo.update(listOf(note.copy(items = note.items.toggled(itemId), updatedAt = System.currentTimeMillis())))
+        val item = note.items.firstOrNull { it.id == itemId } ?: return
+        val at = System.currentTimeMillis()
+        // The widgets follow the notes as they change, so they redraw on their own. It may have been
+        // locked just now, and a widget can't change a locked note.
+        NoteLocks.edit(repo, listOf(noteId)) { if (it.isLocked) it else it.withTick(itemId, !item.checked, at) }
     }
 }

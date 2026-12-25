@@ -3,6 +3,7 @@ package com.example.neatly.data
 import android.content.Context
 import com.example.neatly.security.Vault
 import com.example.neatly.security.VaultLockedException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -31,10 +32,12 @@ interface OpenNote {
 
 /**
  * The one place notes are locked and unlocked, whether from the list or the editor, and where the
- * list makes its other changes. A note can be open in an editor meanwhile, so every editor saves
- * through here too, and is told about the change: otherwise its next save would undo it.
+ * list, widgets and reminders make their other changes. A note can be open in an editor meanwhile,
+ * so every editor saves through here too, and is told about the change: otherwise its next save
+ * would undo it.
  *
- * Use from the main thread only.
+ * Editors belong to the main thread, so [register] and [holding] are for that thread only. [change]
+ * and [edit] switch to it themselves.
  */
 object NoteLocks {
     /** Editors aren't always closed (another note can take their place), so they're not kept alive here. */
@@ -51,7 +54,7 @@ object NoteLocks {
      * False if a photo couldn't be copied or the note can't be read; it then stays as it was.
      */
     suspend fun change(context: Context, repository: NotesRepository, noteId: Long, locked: Boolean): Boolean =
-        withContext(NonCancellable) {
+        withContext(NonCancellable + Dispatchers.Main.immediate) {
             holding {
                 val open = editors.filter { it.openId == noteId }
                 open.forEach { it.saveWaiting() }
@@ -78,7 +81,7 @@ object NoteLocks {
      * if the note already has it. Returns the notes as they were.
      */
     suspend fun edit(repository: NotesRepository, noteIds: Collection<Long>, change: (Note) -> Note): List<Note> =
-        withContext(NonCancellable) {
+        withContext(NonCancellable + Dispatchers.Main.immediate) {
             holding {
                 val ids = noteIds.toSet()
                 editors.filter { it.openId in ids }.forEach { it.saveWaiting() }
@@ -93,3 +96,8 @@ object NoteLocks {
 /** This note locked or unlocked, with its photos under their new names. */
 fun Note.withLock(locked: Boolean, renamed: Map<String, String>): Note =
     copy(isLocked = locked, isPinned = isPinned && !locked, sealed = null, images = images.map { renamed[it] ?: it })
+
+/** This note with an item ticked or unticked. Unchanged if the item already is, or isn't there. */
+fun Note.withTick(itemId: String, checked: Boolean, at: Long): Note =
+    if (items.none { it.id == itemId && it.checked != checked }) this
+    else copy(items = items.toggled(itemId), updatedAt = at)

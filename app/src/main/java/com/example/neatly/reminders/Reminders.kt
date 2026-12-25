@@ -17,6 +17,7 @@ import com.example.neatly.R
 import com.example.neatly.data.ImageStore
 import com.example.neatly.data.NeatlyDatabase
 import com.example.neatly.data.Note
+import com.example.neatly.data.NoteLocks
 import com.example.neatly.data.NotesRepository
 import com.example.neatly.data.RichText
 import kotlinx.coroutines.CoroutineScope
@@ -96,18 +97,20 @@ class ReminderReceiver : BroadcastReceiver() {
             ReminderScheduler.ACTION_DONE -> {
                 nm.cancel(noteId.toInt())
                 // Repeating reminders already point at their next time; one-offs get cleared.
-                if (note.repeat == com.example.neatly.data.ReminderRepeat.None) repo.save(note.copy(reminderAt = null))
+                if (note.repeat == com.example.neatly.data.ReminderRepeat.None) NoteLocks.edit(repo, listOf(noteId)) { it.copy(reminderAt = null) }
             }
             ReminderScheduler.ACTION_SNOOZE -> {
                 nm.cancel(noteId.toInt())
                 val minutes = intent.getIntExtra(ReminderScheduler.EXTRA_SNOOZE_MINUTES, 10)
-                repo.save(note.copy(reminderAt = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes.toLong())))
+                val at = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes.toLong())
+                NoteLocks.edit(repo, listOf(noteId)) { it.copy(reminderAt = at) }
             }
             else -> {
                 if (note.isTrashed || note.reminderAt == null) return
                 notify(context, note)
-                // Move repeating reminders on to their next occurrence.
-                note.repeat.next(note.reminderAt)?.let { next -> repo.save(note.copy(reminderAt = next)) }
+                // Move repeating reminders on to their next occurrence, unless it's been changed just now.
+                val next = note.repeat.next(note.reminderAt) ?: return
+                NoteLocks.edit(repo, listOf(noteId)) { if (it.reminderAt == note.reminderAt) it.copy(reminderAt = next) else it }
             }
         }
     }

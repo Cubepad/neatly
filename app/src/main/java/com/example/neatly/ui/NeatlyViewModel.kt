@@ -15,7 +15,7 @@ import com.example.neatly.data.NotePhotos
 import com.example.neatly.data.NotesRepository
 import com.example.neatly.data.Settings
 import com.example.neatly.data.SettingsStore
-import com.example.neatly.data.toggled
+import com.example.neatly.data.withTick
 import com.example.neatly.data.SortOrder
 import com.example.neatly.data.SwipeAction
 import com.example.neatly.reminders.ReminderScheduler
@@ -728,11 +728,8 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleChecklistItem(note: Note, itemId: String) {
         val item = note.items.firstOrNull { it.id == itemId } ?: return
         val at = now()
-        mutate(listOf(note), null) { n ->
-            // Sets the tick to what was tapped, rather than flipping whatever each copy has.
-            if (n.items.none { it.id == itemId && it.checked == item.checked }) n
-            else n.copy(items = n.items.toggled(itemId), updatedAt = at)
-        }
+        // Sets the tick to what was tapped, rather than flipping whatever each copy has.
+        mutate(listOf(note), null) { it.withTick(itemId, !item.checked, at) }
     }
 
     // ---- Labels ---------------------------------------------------------------------------
