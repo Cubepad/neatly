@@ -312,6 +312,14 @@ class EditorViewModel(
         lastHistoryPush = 0
     }
 
+    /** Undo steps get the change too, so undoing something typed here doesn't also undo it. */
+    override fun changedElsewhere(change: (Note) -> Note) {
+        val id = openId // steps from before a new note was saved don't have it yet
+        undoStack.indices.forEach { undoStack[it] = change(undoStack[it].copy(id = id)) }
+        redoStack.indices.forEach { redoStack[it] = change(redoStack[it].copy(id = id)) }
+        _note.value = change(_note.value.copy(id = id))
+    }
+
     /** Locks or unlocks the note. False if a photo couldn't be copied; the note then stays as it was. */
     suspend fun setLocked(context: Context, locked: Boolean): Boolean = withContext(NonCancellable) {
         NoteLocks.holding { saveWaiting() } // so a new note has its id

@@ -1,20 +1,32 @@
 package com.example.neatly
 
 import android.app.Application
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.glance.GlanceId
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.neatly.data.ChecklistItem
 import com.example.neatly.data.ImageStore
 import com.example.neatly.data.Note
+import com.example.neatly.data.NoteLocks
+import com.example.neatly.data.ReminderRepeat
+import com.example.neatly.reminders.ReminderReceiver
+import com.example.neatly.reminders.ReminderScheduler
 import com.example.neatly.security.Crypto
 import com.example.neatly.security.Vault
 import com.example.neatly.ui.NeatlyViewModel
 import com.example.neatly.ui.editor.EditorViewModel
+import com.example.neatly.widget.ToggleItemAction
+import com.example.neatly.widget.toggleParams
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -179,6 +191,26 @@ class NotePhotosTest {
         val empty = ImageStore.file(app, "empty-test.img").apply { createNewFile() }
         try { assertNull(ImageStore.copy(app, empty.name)) } finally { empty.delete() }
         assertEquals(before, ImageStore.dir(app).list()!!.toSet())
+    }
+
+    /** Tidying up runs shortly after the app opens, when photos may already be being added or locked. */
+    @Test fun tidyingUpLeavesPhotosBeingWrittenAlone() = runBlocking {
+        val made = mutableListOf<String?>()
+        val tidying = launch(Dispatchers.IO) { while (isActive) ImageStore.cleanup(app, emptySet()) }
+        try {
+            repeat(60) { made += ImageStore.importBitmap(app, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)) }
+            assertEquals("photos lost", 0, made.count { it == null })
+            assertTrue(ImageStore.moveTo(app, made.filterNotNull(), vault = true))
+        } finally {
+            tidying.cancelAndJoin()
+            made.filterNotNull().forEach { ImageStore.file(app, it).delete() }
+        }
+    }
+
+    @Test fun tidyingUpRemovesOldUnfinishedPhotos() = runBlocking {
+        val old = ImageStore.file(app, "old-test.img.tmp").apply { writeText("x"); setLastModified(System.currentTimeMillis() - 2 * 3_600_000L) }
+        ImageStore.cleanup(app, emptySet())
+        assertFalse(old.exists())
     }
 
     // ---- Duplicating and combining ------------------------------------------------------------
@@ -510,5 +542,209 @@ class NotePhotosTest {
         assertEquals("after", repo.get(a.id)!!.content)
         assertLockedAway(repo.get(a.id)!!, bytes)
         assertEquals("a locked note keeps no readable history", 0, repo.history(a.id).first().size)
+    }
+
+    // ---- Other changes from the list while the note is open -----------------------------------
+
+    /** Runs an action that shows no message, and waits until it's done. */
+    private suspend fun quietly(id: Long, stored: (Note) -> Boolean, action: NeatlyViewModel.() -> Unit) = withTimeout(15_000) {
+        withContext(Dispatchers.Main) { vm.action() }
+        repo.allNotes.first { all -> all.any { it.id == id && stored(it) } }
+        withContext(Dispatchers.Main) { NoteLocks.holding { } } // open editors hear about it just after it's stored
+    }
+
+    @Test fun typingKeepsTheColourLabelAndPinChosenInTheList() = runBlocking {
+        val a = note("A")
+        val editor = editor(a)
+        withTimeout(5_000) { vm.home.first { h -> h.all.any { it.id == a.id } } }
+        quietly(a.id, { it.colorKey == "mint" }) { setColor("mint", listOf(a)) }
+        quietly(a.id, { 7L in it.labelIds }) { toggleSelect(a.id); toggleLabelOnSelection(7L) }
+        doing { togglePin(listOf(a)) }
+        editor.type { setContent("after") }
+        editor.save()
+        val now = stored(a.id)
+        assertEquals("after", now.content)
+        assertEquals("mint", now.colorKey)
+        assertEquals(listOf(7L), now.labelIds)
+        assertTrue(now.isPinned)
+        assertEquals("the open note shows it too", "mint", editor.note.value.colorKey)
+    }
+
+    @Test fun undoingInTheEditorKeepsTheColourChosenInTheList() = runBlocking {
+        val a = note("A")
+        val editor = editor(a)
+        editor.type { setContent("typed") }
+        quietly(a.id, { it.colorKey == "mint" }) { setColor("mint", listOf(a)) }
+        editor.type { undo() }
+        editor.save()
+        assertEquals("", stored(a.id).content)
+        assertEquals("mint", stored(a.id).colorKey)
+    }
+
+    @Test fun aChangeFromTheListKeepsTextTheListHasNotSeenYet() = runBlocking {
+        val a = note("A")
+        val editor = editor(a)
+        editor.type { setContent("saved") }
+        editor.save()
+        quietly(a.id, { it.colorKey == "mint" }) { setColor("mint", listOf(a)) }
+        assertEquals("saved", stored(a.id).content)
+        editor.type { setContent("waiting") }
+        quietly(a.id, { it.colorKey == "rose" }) { setColor("rose", listOf(a)) }
+        assertEquals("waiting", stored(a.id).content)
+    }
+
+    @Test fun anItemTickedInTheListStaysTicked() = runBlocking {
+        val id = repo.save(Note(title = "A", isChecklist = true, items = listOf(ChecklistItem("1", "one"), ChecklistItem("2", "two")))).also { created += it }
+        val a = repo.get(id)!!
+        val editor = editor(a)
+        quietly(id, { it.items[0].checked }) { toggleChecklistItem(a, "1") }
+        editor.type { setItemText("2", "changed") }
+        editor.save()
+        assertEquals(listOf(true to "one", false to "changed"), stored(id).items.map { it.checked to it.text })
+        editor.type { undo() }
+        editor.save()
+        assertEquals(listOf(true to "one", false to "two"), stored(id).items.map { it.checked to it.text })
+    }
+
+    @Test fun reorderingPinnedNotesKeepsTheOrderAndTheirText() = runBlocking {
+        val a = note("A"); val b = note("B")
+        doing { togglePin(listOf(a, b)) }
+        val editor = editor(a)
+        editor.type { setContent("waiting") }
+        quietly(b.id, { it.pinOrder > runBlocking { repo.get(a.id)!!.pinOrder } }) { reorderPinned(listOf(b, a)) }
+        editor.type { setContent("after"); undo() }
+        editor.save()
+        assertTrue(stored(b.id).pinOrder > stored(a.id).pinOrder)
+        assertTrue(stored(a.id).isPinned)
+        assertEquals("", stored(a.id).content)
+    }
+
+    @Test fun undoingACombineBringsBackTheOriginals() = runBlocking {
+        val a = note("First"); val b = note("Second")
+        val editor = editor(a)
+        val message = withTimeout(15_000) {
+            val next = async(Dispatchers.Main, CoroutineStart.UNDISPATCHED) { vm.messages.first() }
+            withContext(Dispatchers.Main) { vm.merge(listOf(a, b)) }
+            next.await()
+        }
+        assertTrue(stored(a.id).isTrashed && stored(b.id).isTrashed)
+        quietly(b.id, { !it.isTrashed }) { message.onUndo!!() }
+        editor.type { setContent("after") }
+        editor.save()
+        assertFalse(stored(a.id).isTrashed)
+        assertEquals("after", stored(a.id).content)
+        withTimeout(5_000) { repo.allNotes.first { all -> all.none { it.title == "First" && it.id != a.id } } }
+        Unit
+    }
+
+    /** The list's copy can be from before the note was locked. */
+    @Test fun aChangeFromTheListNeverUndoesALock() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red); note("B", red)
+        doing { lockNotes(listOf(a)) }
+        doing { archive(listOf(a)) }
+        assertTrue(stored(a.id).isArchived)
+        assertLockedAway(repo.get(a.id)!!, bytes)
+    }
+
+    @Test fun undoingAListActionOnlyPutsBackWhatItChanged() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red); note("B", red)
+        val editor = editor(a)
+        val message = withTimeout(15_000) {
+            val next = async(Dispatchers.Main, CoroutineStart.UNDISPATCHED) { vm.messages.first() }
+            withContext(Dispatchers.Main) { vm.archive(listOf(a)) }
+            next.await()
+        }
+        editor.type { setContent("after") }
+        assertTrue(editor.lock(true))
+        quietly(a.id, { !it.isArchived }) { undo(message.undo!!) }
+        assertEquals("after", repo.get(a.id)!!.content)
+        assertLockedAway(repo.get(a.id)!!, bytes)
+        assertFalse(editor.note.value.isArchived)
+    }
+
+    // ---- Widgets and reminder buttons while the note is open -----------------------------------
+
+    private suspend fun tickInWidget(id: Long, item: String) =
+        withContext(Dispatchers.Default) { ToggleItemAction().onAction(app, object : GlanceId {}, toggleParams(id, item)) }
+
+    /** Presses a button on a reminder, or with no [action], lets the reminder go off. */
+    private suspend fun reminder(id: Long, action: String?, minutes: Int = 0, stored: (Note) -> Boolean) = quietly(id, stored) {
+        app.sendBroadcast(
+            Intent(app, ReminderReceiver::class.java).setAction(action)
+                .putExtra(ReminderScheduler.EXTRA_NOTE_ID, id).putExtra(ReminderScheduler.EXTRA_SNOOZE_MINUTES, minutes)
+        )
+    }
+
+    private suspend fun withReminder(at: Long, repeat: ReminderRepeat = ReminderRepeat.None): Note {
+        val id = repo.save(Note(title = "A", reminderAt = at, reminderRepeat = repeat.key)).also { created += it }
+        return repo.get(id)!!
+    }
+
+    private val hour = 3_600_000L
+
+    @Test fun anItemTickedInAWidgetStaysTicked() = runBlocking {
+        val id = repo.save(Note(title = "A", isChecklist = true, items = listOf(ChecklistItem("1", "one"), ChecklistItem("2", "two")))).also { created += it }
+        val editor = editor(repo.get(id)!!)
+        editor.type { setItemText("2", "waiting") }
+        tickInWidget(id, "1")
+        assertEquals(listOf(true to "one", false to "waiting"), stored(id).items.map { it.checked to it.text })
+        editor.type { setItemText("2", "changed") }
+        editor.save()
+        assertEquals(listOf(true to "one", false to "changed"), stored(id).items.map { it.checked to it.text })
+        tickInWidget(id, "1")
+        editor.save()
+        assertFalse(stored(id).items[0].checked)
+    }
+
+    @Test fun aWidgetCannotTickALockedNote() = runBlocking {
+        val id = repo.save(Note(title = "A", isChecklist = true, items = listOf(ChecklistItem("1", "one")), isLocked = true)).also { created += it }
+        tickInWidget(id, "1")
+        assertFalse(repo.get(id)!!.items[0].checked)
+        assertTrue(stored(id).isSealedShut)
+    }
+
+    @Test fun aReminderMarkedDoneStaysDone() = runBlocking {
+        val a = withReminder(System.currentTimeMillis() + hour)
+        val editor = editor(a)
+        editor.type { setContent("waiting") }
+        reminder(a.id, ReminderScheduler.ACTION_DONE) { it.reminderAt == null }
+        assertEquals("waiting", stored(a.id).content)
+        editor.type { setContent("after") }
+        editor.save()
+        assertEquals("after", stored(a.id).content)
+        assertNull(stored(a.id).reminderAt)
+    }
+
+    @Test fun aSnoozedReminderKeepsItsNewTime() = runBlocking {
+        val a = withReminder(System.currentTimeMillis() + hour)
+        val editor = editor(a)
+        reminder(a.id, ReminderScheduler.ACTION_SNOOZE, minutes = 600) { it.reminderAt!! > a.reminderAt!! + hour }
+        val snoozed = stored(a.id).reminderAt
+        editor.type { setContent("after") }
+        editor.save()
+        assertEquals(snoozed, stored(a.id).reminderAt)
+    }
+
+    @Test fun aRepeatingReminderThatGoesOffKeepsItsNextTime() = runBlocking {
+        val a = withReminder(System.currentTimeMillis() - hour, ReminderRepeat.Daily)
+        val editor = editor(a)
+        reminder(a.id, null) { it.reminderAt!! > a.reminderAt!! }
+        val next = stored(a.id).reminderAt
+        editor.type { setContent("after") }
+        editor.save()
+        assertEquals(next, stored(a.id).reminderAt)
+        assertEquals("daily", stored(a.id).reminderRepeat)
+    }
+
+    /** A reminder can go off, or be snoozed, while locked notes are closed. */
+    @Test fun snoozingALockedNoteWorksWhileItIsClosed() = runBlocking {
+        val a = note("Secret", locked = true)
+        Vault.lock()
+        reminder(a.id, ReminderScheduler.ACTION_SNOOZE, minutes = 600) { it.reminderAt != null }
+        openVault()
+        assertTrue(stored(a.id).isSealedShut)
+        assertEquals("Secret", repo.get(a.id)!!.title)
     }
 }
