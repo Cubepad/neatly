@@ -98,10 +98,8 @@ fun ImageViewer(
                     if (pager.settledPage != page) { scale = 1f; offset = Offset.Zero }
                     if (pager.settledPage == page) zoomed = scale > 1.01f
                 }
-                AsyncImage(
-                    model = ImageStore.model(images[page]),
-                    contentDescription = "Photo ${page + 1} of ${images.size}",
-                    contentScale = ContentScale.Fit,
+                NotePhoto(
+                    images[page], "Photo ${page + 1} of ${images.size}", ContentScale.Fit, textColor = Color.White,
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(page) {

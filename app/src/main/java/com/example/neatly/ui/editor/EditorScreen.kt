@@ -211,6 +211,11 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
         }
     }
 
+    val gone by vm.gone.collectAsStateWithLifecycle()
+    LaunchedEffect(gone) {
+        if (gone && !closing) { closing = true; app.back(); app.post("That note was deleted on another device") }
+    }
+
     // ---- Launchers -------------------------------------------------------------------------
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { uris ->
         if (uris.isNotEmpty()) scope.launch { vm.addPhotos(context, uris.mapNotNull { ImageStore.import(context, it, vault = vm.note.value.isLocked) }) }
@@ -480,9 +485,9 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
                                         }
                                     }
                                 } else {
-                                    app.requireVault {
+                                    app.beforeLocking {
                                         scope.launch {
-                                            app.post(if (vm.setLocked(context, true)) "Note locked. Find it under Locked." else "Couldn't copy a photo, so the note isn't locked")
+                                            app.post(if (vm.setLocked(context, true)) "Note locked. Find it under Locked." else "The note isn't locked, because a photo ${app.photoProblem()}")
                                         }
                                     }
                                 }

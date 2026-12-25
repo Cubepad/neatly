@@ -1,6 +1,6 @@
 # Neatly for Windows
 
-A WinUI 3 app for writing, finding and organising notes. It keeps its own encrypted notes and can restore backups from the Android app. The two don't sync yet: the engine is built (`Neatly.Core/Sync`, rules in [`spec/sync.md`](../spec/sync.md)), but there's no way to turn it on.
+A WinUI 3 app for writing, finding and organising notes. It keeps its own encrypted notes, syncs them with the Android app, and can restore that app's backups.
 
 ```
 dotnet run --project Neatly.App
@@ -14,24 +14,31 @@ They're in `%LOCALAPPDATA%\Neatly`. Each note is encrypted with a key that Windo
 
 Restoring a backup adds to what's there. It never removes notes, and restoring the same one twice changes nothing.
 
+## Syncing
+
+Open **Sync** in the menu on the left and follow the steps. [The main README](../README.md#syncing-with-your-pc) has them too. Neatly syncs a few seconds after you change something, when another device's files arrive, and when you close it.
+
+The rules both apps follow are in [`spec/sync.md`](../spec/sync.md).
+
 ## Not here yet
 
-Reminders, due dates, photos and locked notes. Reminders and due dates in a backup are kept, but Windows doesn't show them. Backups don't contain photos or locked notes.
+Reminders, due dates and locked notes. Reminders and due dates are kept and synced, but Windows doesn't show them. Locked notes never leave the device where they were locked. Backups don't contain photos or locked notes.
 
 ## The code
 
-- `Neatly.Core`: notes, storage (`NoteStore.cs`), backups and encryption. No UI.
+- `Neatly.Core`: notes, storage (`NoteStore.cs`), photos, backups, encryption and merging (`Sync`). No UI.
 - `Neatly.Core.Tests`: tests for storage, and comparisons with results recorded from the Android app in `../fixtures`.
-- `Neatly.App`: the window. `NoteEditor.cs` is the text editor. It holds Neatly's own text, with markers such as `**` hidden, so saving never converts anything.
+- `Neatly.App`: the window. `NoteEditor.cs` is the text editor. It holds Neatly's own text, with markers such as `**` hidden, so saving never converts anything. `SyncRunner.cs` decides when to sync.
 
 ## Testing
 
 ```
 dotnet test Neatly.Core.Tests
 dotnet run --project Neatly.App -- --check ../fixtures/backup.json report.txt
+dotnet run --project Neatly.App -- --check sync report.txt
 ```
 
-The second drives the real window with temporary notes and writes what it found to `report.txt`. To try the app without touching your own notes, add `-- --data <folder>`. Both options are only in debug builds.
+The last two drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing, and saves pictures of the window beside the report. To try the app without touching your own notes, add `-- --data <folder>`. Both options are only in debug builds.
 
 Released builds are trimmed, which can break things that work in debug. To run the check on a trimmed build:
 

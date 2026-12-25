@@ -28,6 +28,12 @@ interface OpenNote {
 
     /** [change] was made to the stored note from somewhere else, such as the list. */
     fun changedElsewhere(change: (Note) -> Note)
+
+    /** Sync may be about to change the stored note. Only called while [NoteLocks] is held. */
+    suspend fun beforeSync()
+
+    /** The note as it's stored now that sync has finished, or null if it's been deleted. */
+    suspend fun afterSync(stored: Note?)
 }
 
 /**
@@ -51,7 +57,7 @@ object NoteLocks {
 
     /**
      * Locks or unlocks a note and re-encrypts its photos, without touching photos other notes use.
-     * False if a photo couldn't be copied or the note can't be read; it then stays as it was.
+     * False if a photo couldn't be copied or hasn't arrived yet, or the note can't be read; it then stays as it was.
      */
     suspend fun change(context: Context, repository: NotesRepository, noteId: Long, locked: Boolean): Boolean =
         withContext(NonCancellable + Dispatchers.Main.immediate) {
@@ -63,6 +69,8 @@ object NoteLocks {
                 if (note.isSealedShut) return@holding false
                 // Sealed before anything changes, so the vault closing halfway can't stop it being saved.
                 val ready = if (!locked) note else try { Vault.seal(note) } catch (e: VaultLockedException) { return@holding false }
+                // Locking takes a note off the other devices, so a photo that's only there has to arrive first.
+                if (locked && FolderSync.isOn && note.images.any { !ImageStore.file(context, it).exists() }) return@holding false
                 val names = (note.images + open.flatMap { it.photos }).distinct()
                 val all = if (names.isEmpty()) emptyList() else repository.allNotes.first()
                 val renamed = NotePhotos.changeLock(context, noteId, names, all, vault = locked) ?: return@holding false
@@ -71,6 +79,17 @@ object NoteLocks {
                 // Anything typed since is still in the editors, and is saved with the new lock state.
                 editors.filter { it.openId == noteId }.forEach { it.lockChanged(changed, renamed) }
                 true
+            }
+        }
+
+    /** Lets sync change notes, with everything typed so far saved first. Editors then show what changed. */
+    suspend fun syncing(repository: NotesRepository, work: suspend () -> Unit) =
+        withContext(NonCancellable + Dispatchers.Main.immediate) {
+            holding {
+                val open = editors.toList()
+                open.forEach { it.beforeSync() }
+                work()
+                open.forEach { if (it.openId != 0L) it.afterSync(repository.get(it.openId)) }
             }
         }
 
@@ -96,6 +115,26 @@ object NoteLocks {
 /** This note locked or unlocked, with its photos under their new names. */
 fun Note.withLock(locked: Boolean, renamed: Map<String, String>): Note =
     copy(isLocked = locked, isPinned = isPinned && !locked, sealed = null, images = images.map { renamed[it] ?: it })
+
+/**
+ * This note, which was changed from [base], with the changes [new] made to [base] as well. Where both
+ * changed the same thing, this one wins.
+ */
+fun Note.withChanges(base: Note, new: Note): Note {
+    fun <T> pick(get: (Note) -> T) = get(if (get(this) == get(base)) new else this)
+    val old = base.items.associateBy { it.id }
+    val mine = items.associateBy { it.id }
+    val merged = new.items.mapNotNull { i -> mine[i.id]?.takeIf { it != old[i.id] } ?: i.takeIf { i.id in mine || i.id !in old } }.toMutableList()
+    items.forEachIndexed { n, i -> // ones added here, or changed here and removed there
+        if (merged.none { it.id == i.id } && i != old[i.id]) merged.add(merged.indexOfFirst { it.id == items.getOrNull(n - 1)?.id } + 1, i)
+    }
+    return new.copy(
+        title = pick { it.title }, content = pick { it.content }, isChecklist = pick { it.isChecklist },
+        items = if (items == base.items) new.items else if (isChecklist != base.isChecklist) items else merged,
+        colorKey = pick { it.colorKey }, labelIds = pick { it.labelIds }, images = pick { it.images }, isPinned = pick { it.isPinned }, pinOrder = pick { it.pinOrder },
+        reminderAt = pick { it.reminderAt }, reminderRepeat = pick { it.reminderRepeat }, showLinkPreviews = pick { it.showLinkPreviews }, updatedAt = maxOf(updatedAt, new.updatedAt),
+    )
+}
 
 /** This note with an item ticked or unticked. Unchanged if the item already is, or isn't there. */
 fun Note.withTick(itemId: String, checked: Boolean, at: Long): Note =

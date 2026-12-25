@@ -106,6 +106,18 @@ fun NeatlyApp(vm: NeatlyViewModel) {
 
     com.example.neatly.security.SecureWindow(settings.secureApp)
 
+    val lockAnyway by vm.lockWarning.collectAsStateWithLifecycle()
+    lockAnyway?.let { lock ->
+        AlertDialog(
+            onDismissRequest = { vm.lockWarning.value = null },
+            icon = { Icon(Icons.Rounded.Lock, null) },
+            title = { Text("Lock and stop syncing it?") },
+            text = { Text("Locked notes stay on this device. It'll be removed from your other devices the next time they sync, and comes back there if you remove the lock.") },
+            confirmButton = { TextButton(onClick = { vm.lockWarning.value = null; lock() }) { Text("Lock") } },
+            dismissButton = { TextButton(onClick = { vm.lockWarning.value = null }) { Text("Cancel") } },
+        )
+    }
+
     val appLocked by vm.appLocked.collectAsStateWithLifecycle()
     if (appLocked && settings.appLock) {
         AppLockScreen(onUnlock = {
@@ -332,6 +344,7 @@ private fun AppContent(
                                 Screen.Home -> HomeScreen(vm, onOpenDrawer = onOpenDrawer, showMenuButton = showMenu)
                                 is Screen.Editor -> EditorScreen(vm, target)
                                 Screen.Settings -> SettingsScreen(vm)
+                                Screen.Sync -> com.example.neatly.ui.settings.SyncScreen(vm)
                                 Screen.Labels -> LabelsScreen(vm)
                                 Screen.About -> com.example.neatly.ui.settings.AboutScreen(vm)
                                 Screen.Search -> com.example.neatly.ui.search.SearchScreen(vm)

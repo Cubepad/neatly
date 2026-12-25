@@ -39,19 +39,22 @@ public sealed class SyncReport
     public List<string> TooBig { get; } = [];
     public IReadOnlyList<OtherDevice> Devices { get; set; } = [];
     public int Written { get; set; }
+    /// <summary>Photos that notes here have but that haven't arrived in the folder yet. Set by <see cref="Syncer.Photos"/>.</summary>
+    public int PhotosWaiting { get; set; }
 }
 
 /// <summary>
 /// Keeps a <see cref="NoteStore"/> in step with a sync folder, by the rules in spec/sync.md.
 ///
-/// A sync has three steps, so that slow files never hold up the window: <see cref="Read"/> and
+/// A sync has several steps, so that slow files never hold up the window: <see cref="Read"/> and
 /// <see cref="Write"/> only touch the folder and can run on another thread; <see cref="Merge"/> and
-/// <see cref="Finish"/> only touch the store and must run on its thread. Run one sync at a time.
+/// <see cref="Finish"/> only touch the store and must run on its thread. <see cref="Photos"/> comes last,
+/// on any thread, so that a lot of photos doesn't hold up the notes. Run one sync at a time.
 /// </summary>
 public sealed class Syncer
 {
     private const long Day = 24 * 60 * 60_000L;
-    private const string Notes = "notes", LabelsFolder = "labels", Deleted = "deleted", Extension = ".nsync";
+    private const string Notes = "notes", LabelsFolder = "labels", Deleted = "deleted", PhotosFolder = "photos", Extension = ".nsync";
 
     private sealed class Entry(SyncDoc doc)
     {
@@ -95,16 +98,36 @@ public sealed class Syncer
         return found;
     }
 
-    /// <summary>Makes a new key. Only for a folder with none: otherwise use <see cref="Join"/>.</summary>
-    public static Syncer Start(NoteStore store, ISyncFolder folder, string password, string deviceName, string version, Func<long>? clock = null)
+    /// <summary>A sync key, and the same key locked with the password.</summary>
+    public sealed record Unlocked(SyncKey Key, string Json);
+
+    /// <summary>Makes a new key, for a folder with none. This and <see cref="OpenKey"/> are slow on purpose, so keep them off the window's thread.</summary>
+    public static Unlocked NewKey(ISyncFolder folder, string password)
     {
         if (KeysIn(folder).Count > 0) throw new InvalidOperationException("This folder already has synced notes");
-        return TurnOn(store, folder, SyncKey.New(), password, deviceName, version, clock);
+        var key = SyncKey.New();
+        return new(key, key.Lock(password));
     }
+
+    /// <summary>
+    /// Opens the key that's in the folder. Null if there's none yet, which means it hasn't finished copying.
+    /// <paramref name="except"/> skips one key, for switching to another device's after <see cref="SyncProblem.TwoKeys"/>.
+    /// </summary>
+    public static Unlocked? OpenKey(ISyncFolder folder, string password, string? except = null)
+    {
+        var keys = KeysIn(folder).Values.Where(k => SyncKey.IdIn(k) != except).ToList();
+        if (keys.Count == 0) return null;
+        var key = OpenAny(keys, password);
+        return new(key, key.Lock(password));
+    }
+
+    /// <summary>Makes a new key. Only for a folder with none: otherwise use <see cref="Join"/>.</summary>
+    public static Syncer Start(NoteStore store, ISyncFolder folder, string password, string deviceName, string version, Func<long>? clock = null) =>
+        TurnOn(store, folder, NewKey(folder, password), deviceName, version, clock);
 
     /// <summary>Uses the key that's in the folder. Null if there's none yet, which means it hasn't finished copying.</summary>
     public static Syncer? Join(NoteStore store, ISyncFolder folder, string password, string deviceName, string version, Func<long>? clock = null) =>
-        KeysIn(folder) is { Count: > 0 } keys ? TurnOn(store, folder, OpenAny(keys.Values, password), password, deviceName, version, clock) : null;
+        OpenKey(folder, password) is { } key ? TurnOn(store, folder, key, deviceName, version, clock) : null;
 
     /// <summary>Devices can have different passwords for a while after one is changed, and any of them will do.</summary>
     private static SyncKey OpenAny(IEnumerable<string> keys, string password)
@@ -115,9 +138,9 @@ public sealed class Syncer
         throw wrong!;
     }
 
-    private static Syncer TurnOn(NoteStore store, ISyncFolder folder, SyncKey key, string password, string name, string version, Func<long>? clock)
+    public static Syncer TurnOn(NoteStore store, ISyncFolder folder, Unlocked key, string name, string version, Func<long>? clock = null)
     {
-        var s = new Syncer(store, folder, new(SyncId.New(), key, key.Lock(password), 0, 0, 0, name, false), version, clock);
+        var s = new Syncer(store, folder, new(SyncId.New(), key.Key, key.Json, 0, 0, 0, name, false), version, clock);
         store.Together(() => { store.ForgetSync(); s.SaveState(); });
         return s;
     }
@@ -135,13 +158,27 @@ public sealed class Syncer
     public void Stop() => _store.Together(_store.ForgetSync);
 
     /// <summary>Changes the password on this device. The old one keeps working until every device has changed.</summary>
-    public void ChangePassword(string password) => Save(_state with { KeyJson = _state.Key.Lock(password), WroteAt = 0 });
+    public void ChangePassword(string password) => UsePassword(_state.Key.Lock(password));
+    /// <summary>The same in two steps, because the first is slow and can run on any thread.</summary>
+    public string LockKey(string password) => _state.Key.Lock(password);
+    public void UsePassword(string lockedKey) => Save(_state with { KeyJson = lockedKey, WroteAt = 0 });
 
     /// <summary>Switches to another device's key, after <see cref="SyncProblem.TwoKeys"/>, and writes everything again with it.</summary>
-    public void UseKeyOf(string deviceId, string password)
+    public void UseKey(Unlocked key)
     {
-        var key = SyncKey.Unlock(KeysIn(_folder)[deviceId], password);
-        Save(_state with { Key = key, KeyJson = key.Lock(password), WroteAt = 0 }, writeAll: true);
+        // These were locked with the old key. The next sync writes them again.
+        foreach (var name in PhotosIn(_folder, DeviceId)) _folder.Delete(PhotoPath(DeviceId, name) + Extension);
+        Save(_state with { Key = key.Key, KeyJson = key.Json, WroteAt = 0 }, writeAll: true);
+    }
+
+    /// <summary>
+    /// Takes a device that's no longer used out of the folder. Sync just before, so that everything it wrote
+    /// is here, and again afterwards, so that this device writes any photos only it had.
+    /// </summary>
+    public void RemoveDevice(string id)
+    {
+        if (id == DeviceId || SyncId.Clean(id) != id) throw new ArgumentException("Not another device");
+        _folder.Delete(id);
     }
 
     /// <summary>Puts this device's files back after <see cref="SyncProblem.OwnFilesMissing"/>.</summary>
@@ -205,6 +242,9 @@ public sealed class Syncer
         internal Dictionary<string, SyncDoc?[]> Others = [];
         internal HashSet<string> Own = [];
         internal bool Full, IdInUse;
+        /// <summary>Which other devices' subfolders have each photo.</summary>
+        internal Dictionary<string, List<string>> Photos = [];
+        internal HashSet<string> OwnPhotos = [];
     }
 
     private static bool IsId(string s) => SyncId.Clean(s) == s;
@@ -212,6 +252,10 @@ public sealed class Syncer
     private static IEnumerable<(string Folder, string Id, FileEntry File)> List(ISyncFolder folder, string device) =>
         ((string[])[LabelsFolder, Notes, Deleted]).SelectMany(f => folder.Files($"{device}/{f}")
             .Where(e => e.Name.EndsWith(Extension, StringComparison.Ordinal) && IsId(e.Name[..^Extension.Length])).Select(e => (f, e.Name[..^Extension.Length], e)));
+
+    private static string PhotoPath(string device, string name) => $"{device}/{PhotosFolder}/{name}";
+    private static List<string> PhotosIn(ISyncFolder folder, string device) => [.. folder.Files($"{device}/{PhotosFolder}")
+        .Where(f => f.Name.EndsWith(Extension, StringComparison.Ordinal)).Select(f => f.Name[..^Extension.Length]).Where(LocalChanges.IsPhotoName)];
 
     private static byte[]? OpenFile(ISyncFolder folder, SyncKey key, string path) =>
         folder.Read(path + Extension, SyncFile.MaxBytes + 1024) is { } data ? key.Open(path, data) : null;
@@ -244,6 +288,11 @@ public sealed class Syncer
         var others = devices.Where(d => d != state.DeviceId).ToList();
         // A copy of this app has the same id, so what's there under it isn't this device's any more.
         if (scan.IdInUse) others.Add(state.DeviceId);
+        if (!scan.IdInUse) scan.OwnPhotos = [.. PhotosIn(_folder, state.DeviceId)];
+        foreach (var d in others)
+            foreach (var name in PhotosIn(_folder, d))
+                if (scan.Photos.TryGetValue(name, out var there)) there.Add(d); else scan.Photos[name] = [d];
+
         var found = new List<Found>();
         var listed = new HashSet<string>();
         foreach (var d in others)
@@ -311,6 +360,11 @@ public sealed class Syncer
         internal List<(string Folder, string Id, SyncDoc Doc, byte[] Json)> Files = [];
         internal List<(string Id, string Path)> Unwanted = [];
         internal byte[]? DeviceJson;
+        /// <summary>Every photo that belongs to a note, and where they were in the folder.</summary>
+        internal HashSet<string> Photos = [];
+        internal Dictionary<string, List<string>> PhotosElsewhere = [];
+        internal HashSet<string> OwnPhotos = [];
+        internal List<string> UnwantedPhotos = [];
     }
 
     /// <summary>Takes in what's changed here, merges what other devices changed, and works out what to write.</summary>
@@ -357,6 +411,7 @@ public sealed class Syncer
                 foreach (var path in _files.Keys.Except(found.Select(f => f.Path)).ToList()) { _files.Remove(path); _store.RemoveSync("file", path); }
             }
             Plan(scan, changes);
+            PlanPhotos(scan, changes);
             SaveState();
         });
 
@@ -628,6 +683,75 @@ public sealed class Syncer
         return changes.Report;
     }
 
+    // ---- 4. Photos -----------------------------------------------------------------------------
+
+    private void PlanPhotos(Scan scan, Changes changes)
+    {
+        var known = new HashSet<string>();
+        foreach (var e in _docs.Values.Where(e => e.Doc.Kind == SyncDoc.NoteKind))
+        {
+            var gone = e.Doc.Gone;
+            foreach (var part in e.Doc.Parts.Keys)
+            {
+                if (!part.StartsWith("photos/", StringComparison.Ordinal) || part[7..] is var name && !LocalChanges.IsPhotoName(name)) continue;
+                known.Add(name);
+                if (!gone && e.Doc.Parts.Number(part) != null) changes.Photos.Add(name);
+            }
+        }
+        (changes.PhotosElsewhere, changes.OwnPhotos) = (scan.Photos, scan.OwnPhotos);
+
+        var unused = _store.LoadSync("photo").ToDictionary(p => p.Id, p => Note.Long(p.Json, "unused") ?? 0);
+        foreach (var name in scan.OwnPhotos.Where(p => !changes.Photos.Contains(p)))
+        {
+            var since = unused.TryGetValue(name, out var s) && s <= _clock() ? s : _clock();
+            // If no note mentions it at all, every device knows its note was deleted. Otherwise a device
+            // that hasn't synced yet could still bring it back.
+            if (!known.Contains(name) || since < _clock() - 30 * Day) { changes.UnwantedPhotos.Add(name); continue; }
+            if (!unused.Remove(name)) _store.PutSync("photo", name, new JsonObject { ["unused"] = since });
+        }
+        foreach (var name in unused.Keys) _store.RemoveSync("photo", name);
+    }
+
+    /// <summary>
+    /// Copies photos both ways: fetches ones that notes here are missing, and writes ones that no device's
+    /// subfolder has. Returns the names that arrived. Whatever fails is tried again next time.
+    /// </summary>
+    public IReadOnlyList<string> Photos(Changes changes, CancellationToken stop = default)
+    {
+        var (me, key, here, arrived) = (_state.DeviceId, _state.Key, _store.Photos.Names(), new List<string>());
+        if (!_folder.Exists) throw new SyncStoppedException(SyncProblem.FolderMissing);
+        foreach (var name in changes.Photos)
+        {
+            stop.ThrowIfCancellationRequested();
+            var there = changes.PhotosElsewhere.GetValueOrDefault(name, []);
+            var own = changes.OwnPhotos.Contains(name);
+            try
+            {
+                if (here.Contains(name))
+                {
+                    if (!own && there.Count == 0 && _store.Photos.Read(name) is { } image) _folder.Write(PhotoPath(me, name) + Extension, key.Seal(PhotoPath(me, name), image));
+                }
+                else if (there.Concat(own ? [me] : []).Any(d => Fetch(d, name))) arrived.Add(name);
+                else changes.Report.PhotosWaiting++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Next time. */ }
+        }
+        foreach (var name in changes.UnwantedPhotos)
+            try { _folder.Delete(PhotoPath(me, name) + Extension); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Next time. */ }
+        return arrived;
+
+        bool Fetch(string device, string name)
+        {
+            try
+            {
+                if (_folder.Read(PhotoPath(device, name) + Extension, PhotoStore.MaxBytes + 1024) is not { } data) return false;
+                _store.Photos.Save(name, key.Open(PhotoPath(device, name), data));
+                return true;
+            }
+            catch (Exception e) when (e is InvalidDataException or NewerFormatException) { return false; } // Still copying, or not a photo.
+        }
+    }
+
     /// <summary>A whole sync on this thread.</summary>
     public SyncReport Sync(bool everything = false)
     {
@@ -635,6 +759,7 @@ public sealed class Syncer
         var changes = Merge(Read(everything));
         try { Write(changes); }
         finally { Finish(changes); }
+        Photos(changes);
         return changes.Report;
     }
 }

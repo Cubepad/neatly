@@ -30,6 +30,8 @@ public sealed partial class MainWindow : Window
     private string? _label;
     private bool _refreshing;
     private Action? _undoAction;
+    private readonly SyncRunner _sync = null!;
+    private bool _onSync;
 
     private NoteStore Store => _store!;
     private bool Dark => Root.ActualTheme == ElementTheme.Dark;
@@ -40,6 +42,10 @@ public sealed partial class MainWindow : Window
     internal TextBox NoteTitle => TitleBox;
     internal AutoSuggestBox SearchBox => Search;
     internal NoteStore? Notes => _store;
+    internal SyncRunner Syncing => _sync;
+    internal SyncPage SyncView => Sync;
+    internal StackPanel Photos => PhotoStrip;
+    internal string Said => Toast.Message;
 
     public MainWindow(string folder)
     {
@@ -53,7 +59,8 @@ public sealed partial class MainWindow : Window
         try
         {
             _store = NoteStore.Open(folder, new WindowsKeyProtector());
-            _store.PurgeTrash();
+            _sync = new(this, _store, _prefs);
+            if (!_sync.On) _store.PurgeTrash(); // Otherwise sync does it, because another device may keep them longer.
         }
         catch (Exception e) when (IsStorageError(e))
         {
@@ -68,6 +75,9 @@ public sealed partial class MainWindow : Window
 
         Editor.Edited += () => { if (!_loading && _note != null) { _note.Content = Editor.Text; Changed(); } };
         Editor.StateChanged += UpdateTools;
+        Editor.PicturePasted += OnPhotoPasted;
+        Sync.Attach(this, _sync);
+        _sync.StateChanged += ShowSyncProblem;
         _saveTimer.Tick += (_, _) => SaveNow();
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.IsOpen = false; };
         Toast.Closed += (_, _) => _toastTimer.Stop();
@@ -82,13 +92,15 @@ public sealed partial class MainWindow : Window
         Shortcut(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => New(true));
         Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => Search.Focus(FocusState.Keyboard));
         Root.ActualThemeChanged += (_, _) => { Refresh(); Tint(); };
-        Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else Refresh(); };
+        Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else { Refresh(); if (_onSync) Sync.Update(); if (_sync.On && DateTimeOffset.Now - (_sync.LastAt ?? default) > TimeSpan.FromSeconds(30)) _ = _sync.Run(); } };
         AppWindow.Closing += OnClosing;
         Tint();
         BuildNav();
         Refresh(afresh: true);
         OpenFirst();
         if (Store.Unreadable > 0) Tell(InfoBarSeverity.Warning, $"{Store.Unreadable} of your notes or labels are damaged and can't be shown. They haven't been changed.");
+        try { Store.CleanUpPhotos(); } catch (Exception e) when (IsStorageError(e)) { /* Next time. */ }
+        _ = _sync.Run();
     }
 
     private void Shortcut(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
@@ -146,6 +158,8 @@ public sealed partial class MainWindow : Window
             if (p.State == OverlappedPresenterState.Restored) (_prefs["width"], _prefs["height"]) = (AppWindow.Size.Width, AppWindow.Size.Height);
         }
         _prefs.Save();
+        AppWindow.Hide(); // Sync can take a moment to write the last changes.
+        _sync.Close();
         Store.Dispose();
     }
 
@@ -153,7 +167,7 @@ public sealed partial class MainWindow : Window
 
     // ---- Telling and asking ------------------------------------------------------------------
 
-    private static bool IsStorageError(Exception e) => e is StoreException or SqliteException or IOException or UnauthorizedAccessException or CryptographicException;
+    internal static bool IsStorageError(Exception e) => e is StoreException or SqliteException or IOException or UnauthorizedAccessException or CryptographicException;
 
     /// <summary>Does something with the notes file. If that fails, says so and returns false.</summary>
     private bool Try(Action action)
@@ -171,13 +185,13 @@ public sealed partial class MainWindow : Window
         Info.Severity = severity; Info.Message = message; Info.IsOpen = true;
     }
 
-    private void Say(string message, Action? undo = null)
+    internal void Say(string message, Action? undo = null, string button = "Undo")
     {
         _undoAction = undo;
         Toast.Message = message;
         if (undo != null)
         {
-            var b = new Button { Content = "Undo" };
+            var b = new Button { Content = button };
             b.Click += (_, _) => { Toast.IsOpen = false; undo(); };
             Toast.ActionButton = b;
         }
@@ -188,11 +202,11 @@ public sealed partial class MainWindow : Window
 
     internal void UndoLast() { Toast.IsOpen = false; _undoAction?.Invoke(); }
 
-    private async Task<bool> Ask(string title, string text, string yes, ContentDialogButton normal = ContentDialogButton.Primary) =>
+    internal async Task<bool> Ask(string title, string text, string yes, ContentDialogButton normal = ContentDialogButton.Primary) =>
         await Show(new() { Title = title, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = yes, CloseButtonText = "Cancel", DefaultButton = normal }) == ContentDialogResult.Primary;
 
     private bool _dialogOpen;
-    private async Task<ContentDialogResult> Show(ContentDialog dialog)
+    internal async Task<ContentDialogResult> Show(ContentDialog dialog)
     {
         if (_dialogOpen) return ContentDialogResult.None; // Windows allows one at a time.
         _dialogOpen = true;
@@ -230,7 +244,7 @@ public sealed partial class MainWindow : Window
             Nav.MenuItems.Add(item);
         }
         Nav.MenuItems.Add(_newLabelItem);
-        Nav.SelectedItem = _section switch
+        Nav.SelectedItem = _onSync ? SyncItem : _section switch
         {
             Section.Archive => _archiveItem,
             Section.Trash => _trashItem,
@@ -243,14 +257,33 @@ public sealed partial class MainWindow : Window
     private void OnNavigated(NavigationView sender, NavigationViewSelectionChangedEventArgs e)
     {
         if (_refreshing || e.SelectedItem is not NavigationViewItem item) return;
+        ShowSync(item == SyncItem);
+        if (_onSync) return;
         var (section, label) = item == _archiveItem ? (Section.Archive, null) : item == _trashItem ? (Section.Trash, null)
             : item.Tag is Label l ? (Section.Label, l.Id) : (Section.Notes, (string?)null);
         Go(section, label);
         OpenFirst();
     }
 
+    internal void ShowSync(bool on)
+    {
+        _onSync = on;
+        if (on) { SaveNow(); Sync.Update(); }
+        Sync.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        NotesView.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>Marks Sync in the menu when it has stopped, wherever you are in the app.</summary>
+    private void ShowSyncProblem()
+    {
+        if (_sync.Problem != null && SyncItem.InfoBadge == null) SyncItem.InfoBadge = new InfoBadge { Style = (Style)Application.Current.Resources["CriticalIconInfoBadgeStyle"] };
+        else if (_sync.Problem == null) SyncItem.InfoBadge = null;
+        AutomationProperties.SetName(SyncItem, _sync.Problem != null ? "Sync, stopped" : "Sync");
+    }
+
     private void Go(Section section, string? label = null)
     {
+        if (_onSync) { ShowSync(false); BuildNav(); }
         (_section, _label) = (section, label);
         Search.Text = "";
         Types.SelectedItem = Types.Items[0];
@@ -320,7 +353,7 @@ public sealed partial class MainWindow : Window
     private void Refresh(bool afresh = false)
     {
         if (_store == null) return;
-        var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n)).ToList();
+        var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, 72))).ToList();
         foreach (var row in wanted) row.Update(Store, Dark);
         foreach (var gone in _rows.Keys.Except(Store.Notes).ToList()) _rows.Remove(gone);
         _refreshing = true;
@@ -360,7 +393,11 @@ public sealed partial class MainWindow : Window
         if (_shown.Count > 0) Open(_shown[0].Note); else Shut();
     }
 
-    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => Refresh();
+    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (_onSync && Search.Text.Length > 0) { ShowSync(false); BuildNav(); }
+        Refresh();
+    }
     private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
         if (_shown.Count == 0) return;

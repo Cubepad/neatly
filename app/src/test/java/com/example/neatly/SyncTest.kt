@@ -2,6 +2,9 @@ package com.example.neatly
 
 import com.example.neatly.data.Deletion
 import com.example.neatly.data.SyncId
+import com.example.neatly.data.ChecklistItem
+import com.example.neatly.data.Note
+import com.example.neatly.data.withChanges
 import com.example.neatly.sync.BadFileException
 import com.example.neatly.sync.Content
 import com.example.neatly.sync.DiskFolder
@@ -16,6 +19,7 @@ import com.example.neatly.sync.StoredNote
 import com.example.neatly.sync.SyncDoc
 import com.example.neatly.sync.SyncFolder
 import com.example.neatly.sync.SyncKey
+import com.example.neatly.sync.SyncPhotos
 import com.example.neatly.sync.SyncProblem
 import com.example.neatly.sync.SyncStoppedException
 import com.example.neatly.sync.SyncStore
@@ -287,6 +291,13 @@ class SyncTest {
         override suspend fun moveVersions(from: String, to: String) { versions.replaceAll { if (it.first == from) it.copy(first = to) else it } }
         override suspend fun purgeTrash(days: Int): List<String> = notes.filterValues { it.trashed && (it.trashedAt ?: 0) < System.currentTimeMillis() - days * 86_400_000L }.keys.toList().onEach(::delete)
         override val trashDays = 30
+        val images = TreeMap<String, ByteArray>()
+        override val photos = object : SyncPhotos {
+            override fun names() = images.keys.toSet()
+            override fun read(name: String) = images[name]
+            override suspend fun save(name: String, image: ByteArray) { check(!inside); images[name] = image }
+        }
+        fun addPhoto(id: String) = SyncId.new().also { p -> images[p] = png(); write(id, notes.getValue(id).let { it.copy(photos = it.photos + p) }) }
     }
 
     /** A folder in memory, that can be made to fail. */
@@ -298,7 +309,7 @@ class SyncTest {
         override fun files(folder: String) = files.filterKeys { it.substringBeforeLast('/') == folder }.map { FileEntry(it.key.substringAfterLast('/'), it.value.first.size.toLong(), it.value.second) }
         override fun read(path: String, max: Int) = files[path]?.first?.takeIf { it.size <= max }
         override fun write(path: String, data: ByteArray) { if (failAfter-- <= 0) throw IOException("full"); files[path] = data to ++clock }
-        override fun delete(path: String) { files.remove(path) }
+        override fun delete(path: String) { files.keys.filter { it == path || it.startsWith("$path/") }.forEach(files::remove) }
         /** Copies another device's own files here, as Syncthing would: exactly, deletions included. */
         fun copyFrom(o: Folder, device: String, only: () -> Boolean = { true }) {
             files.keys.filter { it.startsWith(device) && it !in o.files && only() }.forEach(files::remove)
@@ -325,11 +336,11 @@ class SyncTest {
         return all
     }
 
-    private suspend fun settle(all: List<Phone>) {
+    private suspend fun settle(all: List<Phone>, looksTheSame: (Phone) -> Boolean = { true }) {
         repeat(12) {
             var wrote = 0
             for (p in all) { for (o in all) if (o !== p) p.folder.copyFrom(o.folder, o.sync.deviceId); wrote += p.sync.sync().written }
-            if (wrote == 0) { all.forEach { assertEquals(all[0].look(), it.look()) }; return }
+            if (wrote == 0) { all.filter(looksTheSame).let { same -> same.forEach { assertEquals(same[0].look(), it.look()) } }; return }
         }
         throw AssertionError("never settles")
     }
@@ -367,17 +378,106 @@ class SyncTest {
     @Test fun lockedAndOpenNotesAreLeftAlone() = runBlocking {
         val all = phones(); val (a, b) = all; val n = id(1)
         a.store.write(n, LocalNote("Diary")); settle(all)
+        a.sync.isHeld = { it == n }
+        b.store.edit(n) { it.copy(color = "mint") }; b.sync.sync(); a.folder.copyFrom(b.folder, b.sync.deviceId); a.sync.sync()
+        assertEquals("default", a.store.notes.getValue(n).color)
+        a.sync.isHeld = { false }; settle(all)
+        assertEquals("mint", a.store.notes.getValue(n).color)
+
         a.store.locked += n
         a.store.write(id(2), LocalNote("Secret")); a.store.locked += id(2)
         b.store.edit(n) { it.copy(text = "from b") }
         b.sync.sync(); a.folder.copyFrom(b.folder, b.sync.deviceId); a.sync.sync(); b.folder.copyFrom(a.folder, a.sync.deviceId); b.sync.sync()
         assertEquals("", a.store.notes.getValue(n).text)
         assertFalse(id(2) in b.store.notes)
-        a.store.locked.clear(); a.sync.isHeld = { it == n }; a.sync.sync()
-        assertEquals("", a.store.notes.getValue(n).text)
-        a.sync.isHeld = { false }; settle(all)
-        assertEquals("from b", a.store.notes.getValue(n).text)
+        // Changed there before the lock was known, so that device keeps its copy. Once unlocked they merge, and both texts are kept.
+        assertEquals("from b", b.store.notes.getValue(n).text)
+        a.store.edit(n) { it.copy(text = "from a") }
+        a.store.locked.clear(); settle(all)
+        assertEquals("from a", b.store.notes.getValue(n).text)
+        assertTrue(all.any { p -> p.store.versions.any { it.first == n && it.second.text == "from b" } })
         assertTrue(id(2) in b.store.notes)
+    }
+
+    @Test fun lockingTakesANoteOutOfSyncAndUnlockingBringsItBack() = runBlocking {
+        val all = phones(3); val (a, b) = all; val n = id(1)
+        a.store.write(n, LocalNote("Diary", "secret", labels = listOf(a.store.label("Home")))); val photo = a.store.addPhoto(n); settle(all); settle(all)
+        assertTrue(all.all { photo in it.store.images })
+        val before = a.store.notes.getValue(n)
+        a.store.locked += n
+        settle(all) { n !in it.store.locked }
+        assertEquals(before, a.store.notes.getValue(n))
+        assertTrue(all.drop(1).all { n !in it.store.notes })
+        settle(all) { n !in it.store.locked }
+        for (p in all) {
+            assertEquals("nothing left in the folder", emptyList<FileEntry>(), listOf("notes", "photos").flatMap { p.folder.files("${a.sync.deviceId}/$it") })
+            assertEquals(1, p.folder.files("${p.sync.deviceId}/deleted").size)
+        }
+        b.store.images.clear()
+        a.store.edit(n) { it.copy(text = "written while locked") }; a.reopen(); settle(all) { n !in it.store.locked }
+        a.store.locked.clear(); settle(all); settle(all)
+        assertEquals("written while locked", b.store.notes.getValue(n).text)
+        assertEquals("Home", b.store.labels.getValue(b.store.notes.getValue(n).labels.single()).name)
+        assertTrue(photo in b.store.images)
+    }
+
+    @Test fun photosAreStoredOnceWaitedForAndCleanedUp() = runBlocking {
+        val all = phones(3); val (a, b, c) = all; val n = id(1)
+        fun files(p: Phone, of: Phone = p) = p.folder.files("${of.sync.deviceId}/photos").size
+        a.store.write(n, LocalNote("Beach")); val photo = a.store.addPhoto(n); a.sync.sync()
+        b.folder.copyFrom(a.folder, a.sync.deviceId); val path = "${a.sync.deviceId}/photos/$photo.nsync"
+        b.folder.files[path] = byteArrayOf(1, 2, 3) to 1L
+        assertEquals(1, b.sync.sync().photosWaiting)
+        b.folder.copyFrom(a.folder, a.sync.deviceId)
+        assertEquals(listOf(photo), b.sync.sync().photosArrived)
+        settle(all); settle(all)
+        assertEquals(listOf(1, 0, 0), all.map { files(c, it) })
+        // The device that wrote it is gone for good.
+        for (p in listOf(b, c)) p.folder.files.keys.filter { it.startsWith(a.sync.deviceId) }.forEach(p.folder.files::remove)
+        b.sync.sync(); c.folder.copyFrom(b.folder, b.sync.deviceId); c.sync.sync()
+        assertEquals(listOf(1, 0), listOf(files(b), files(c)))
+
+        b.store.edit(n) { it.copy(photos = emptyList()) }
+        val pair = listOf(b, c); settle(pair)
+        assertEquals(1, files(b))
+        b.skew = 29 * 86_400_000L; b.sync.sync(); assertEquals(1, files(b))
+        b.skew = 31 * 86_400_000L; b.reopen(); b.sync.sync(); assertEquals(0, files(b))
+    }
+
+    @Test fun aDeviceThatIsntUsedAnyMoreCanBeRemoved() = runBlocking {
+        val all = phones(3); val (a, b, c) = all
+        b.store.write(id(1), LocalNote("Beach")); val photo = b.store.addPhoto(id(1)); b.sync.sync()
+        a.folder.copyFrom(b.folder, b.sync.deviceId)
+        a.sync.removeDevice(b.sync.deviceId)
+        assertEquals(listOf("Beach"), a.store.notes.values.map { it.title })
+        assertTrue(a.folder.files.keys.none { it.startsWith(b.sync.deviceId) })
+        assertTrue("${a.sync.deviceId}/photos/$photo.nsync" in a.folder.files)
+        c.folder.copyFrom(a.folder, a.sync.deviceId); c.folder.copyFrom(a.folder, b.sync.deviceId); c.sync.sync()
+        assertEquals("Beach", c.store.notes.getValue(id(1)).title)
+        // It was still in use after all. It says so, rather than deleting anything.
+        b.folder.files.clear(); b.folder.files.putAll(a.folder.files)
+        assertEquals(SyncProblem.OwnFilesMissing, assertThrows(SyncStoppedException::class.java) { runBlocking { b.sync.sync() } }.problem)
+        b.sync.writeAllAgain(); settle(all)
+        assertEquals(1, b.store.notes.size)
+    }
+
+    @Test fun typingWhileSyncingKeepsBoth() {
+        fun item(id: String, text: String = id, checked: Boolean = false) = ChecklistItem(id, text, checked)
+        val base = Note(title = "T", isChecklist = true, items = listOf(item("a"), item("b"), item("c"), item("d")))
+        val synced = base.copy(colorKey = "mint", items = listOf(item("x"), item("a"), item("b", checked = true), item("d")))
+        val typed = base.copy(title = "T2", items = listOf(item("a", "A!"), item("n"), item("b"), item("c", "C!")))
+        val both = typed.withChanges(base, synced)
+        assertEquals("T2" to "mint", both.title to both.colorKey)
+        assertEquals(listOf("x", "A!", "n", "b", "C!"), both.items.map { it.text })
+        assertTrue(both.items[3].checked)
+        assertEquals(synced, base.withChanges(base, synced))
+        assertEquals(typed, typed.withChanges(base, base))
+    }
+
+    @Test fun onlyPhotosOfASensibleSizeAreAccepted() {
+        fun jpeg(w: Int, h: Int) = listOf(0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xC0, 0, 11, 8, h shr 8, h and 255, w shr 8, w and 255, 1, 1, 0x11, 0, 0xFF, 0xDA).map { it.toByte() }.toByteArray()
+        assertTrue(SyncPhotos.isPhoto(png()) && SyncPhotos.isPhoto(png(4096)) && SyncPhotos.isPhoto(jpeg(4096, 10)))
+        for (bad in listOf(png(4097), png(0), jpeg(4097, 10), jpeg(10, 0), "<html></html>".toByteArray(), ByteArray(0)) + (0..16).map { jpeg(10, 10).copyOf(it) }) assertFalse(SyncPhotos.isPhoto(bad))
     }
 
     @Test fun aRepeatingReminderMovingOnIsntAChange() = runBlocking {
@@ -456,14 +556,15 @@ class SyncTest {
                     7 -> if (r.nextInt(3) == 0) s.labels.keys.firstOrNull()?.let(s::deleteLabel)
                     8 -> if (n != null) s.edit(n) { it.copy(trashed = !it.trashed, trashedAt = if (it.trashed) null else System.currentTimeMillis()) }
                     9 -> if (n != null && r.nextBoolean()) s.delete(n)
-                    10 -> p.reopen()
+                    10 -> if (r.nextInt(3) == 0) p.reopen() else if (n != null) { if (r.nextInt(3) == 0) s.edit(n) { it.copy(photos = it.photos.drop(1)) } else s.addPhoto(n) }
                     11, 12, 13, 14 -> all.forEach { o -> if (o !== p && r.nextBoolean()) p.folder.copyFrom(o.folder, o.sync.deviceId) { r.nextInt(5) > 0 } }
                     15 -> { p.folder.failAfter = r.nextInt(6); try { p.sync.sync() } catch (e: IOException) { }; p.folder.failAfter = Int.MAX_VALUE }
                     16 -> { s.failAfter = r.nextInt(12); try { p.sync.sync() } catch (e: IllegalStateException) { }; s.failAfter = Int.MAX_VALUE }
                     else -> p.sync.sync()
                 }
             }
-            settle(all)
+            settle(all); settle(all)
+            for (p in all) assertEquals(emptyList<String>(), p.store.notes.values.flatMap { it.photos } - p.store.images.keys)
             for (p in all) { val was = p.look(); p.reopen(); p.sync.sync(everything = true); assertEquals(was, p.look()) }
         } catch (e: Throwable) { throw AssertionError("seed $seed: $e", e) }
     }
@@ -497,6 +598,10 @@ class SyncTest {
     }
 
     private companion object {
+        /** The start of a PNG, which is all that's checked before it's decoded. */
+        fun png(width: Int = 40) = Random.nextBytes(100).also { d ->
+            (listOf(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13) + "IHDR".map { it.code } + listOf(0, 0, width shr 8, width and 255, 0, 0, 0, 30)).forEachIndexed { i, b -> d[i] = b.toByte() }
+        }
         /** Protects sample data only. */
         const val PASSWORD = "sample-påssword"
     }

@@ -30,6 +30,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -42,6 +43,9 @@
                                TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{x:Bind Details, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Grid Grid.Column="2" Grid.RowSpan="3" Width="48" Height="48" CornerRadius="4" VerticalAlignment="Center" Visibility="{x:Bind HasPhoto, Mode=OneWay}">
+                        <Image Source="{x:Bind Photo, Mode=OneWay}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
                 </Grid>
             </DataTemplate>
         </Grid.Resources>
@@ -54,6 +58,9 @@
         <NavigationView x:Name="Nav" Grid.Row="1" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False" IsSettingsVisible="False"
                         OpenPaneLength="220" SelectionChanged="OnNavigated" ItemInvoked="OnNavInvoked">
             <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="SyncItem" Content="Sync">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE895;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="ImportItem" Content="Restore a backup" SelectsOnInvoked="False">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B5;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -63,6 +70,7 @@
             </NavigationView.FooterMenuItems>
 
             <Grid>
+            <Grid x:Name="NotesView">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="320" />
                     <ColumnDefinition Width="*" />
@@ -155,6 +163,9 @@
                             <AppBarToggleButton x:Name="PinButton" Label="Pin" Click="OnPin" ToolTipService.ToolTip="Pin">
                                 <AppBarToggleButton.Icon><FontIcon Glyph="&#xE718;" /></AppBarToggleButton.Icon>
                             </AppBarToggleButton>
+                            <AppBarButton x:Name="PhotoButton" Label="Add photo" Click="OnAddPhoto" ToolTipService.ToolTip="Add photo">
+                                <AppBarButton.Icon><FontIcon Glyph="&#xE91B;" /></AppBarButton.Icon>
+                            </AppBarButton>
                             <AppBarButton x:Name="ColorButton" Label="Colour" ToolTipService.ToolTip="Colour">
                                 <AppBarButton.Icon><FontIcon Glyph="&#xE790;" /></AppBarButton.Icon>
                                 <AppBarButton.Flyout><Flyout x:Name="ColorFlyout" Opening="OnColorsOpening" Placement="Bottom" /></AppBarButton.Flyout>
@@ -185,24 +196,40 @@
                     <Grid x:Name="ToolRow" Grid.Row="2" MaxWidth="900" Padding="16,0,12,0" Visibility="Collapsed">
                         <CommandBar x:Name="Tools" DefaultLabelPosition="Collapsed" HorizontalAlignment="Left" Background="Transparent" />
                     </Grid>
-                    <Grid x:Name="Page" Grid.Row="3" Padding="28,8,28,0" MaxWidth="900" RowSpacing="4" Visibility="Collapsed">
+                    <Grid x:Name="Page" Grid.Row="3" Padding="28,8,28,0" MaxWidth="900" RowSpacing="4" Visibility="Collapsed"
+                          Background="Transparent" AllowDrop="True" DragOver="OnPhotoDrag" Drop="OnPhotoDrop">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <TextBox x:Name="TitleBox" PlaceholderText="Title" FontSize="28" FontWeight="SemiBold" Padding="0,4" MaxHeight="160"
+                        <ScrollViewer x:Name="PhotoScroll" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                            <StackPanel x:Name="PhotoStrip" Orientation="Horizontal" Spacing="8" Padding="0,0,0,12" />
+                        </ScrollViewer>
+                        <TextBox x:Name="TitleBox" Grid.Row="1" PlaceholderText="Title" FontSize="28" FontWeight="SemiBold" Padding="0,4" MaxHeight="160"
                                  Style="{StaticResource PlainTextBox}" TextChanged="OnTitleChanged" PreviewKeyDown="OnTitleKey" AutomationProperties.Name="Title" />
-                        <local:NoteEditor x:Name="Editor" Grid.Row="1" />
-                        <ScrollViewer x:Name="ChecklistScroll" Grid.Row="1">
+                        <local:NoteEditor x:Name="Editor" Grid.Row="2" />
+                        <ScrollViewer x:Name="ChecklistScroll" Grid.Row="2">
                             <StackPanel x:Name="Checklist" Padding="0,4,0,24" />
                         </ScrollViewer>
                     </Grid>
                 </Grid>
 
-                <InfoBar x:Name="Toast" Grid.ColumnSpan="2" IsOpen="False" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="16" MaxWidth="480"
+            </Grid>
+
+                <local:SyncPage x:Name="Sync" Visibility="Collapsed" />
+                <InfoBar x:Name="Toast" IsOpen="False" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="16" MaxWidth="480"
                          Background="{ThemeResource SolidBackgroundFillColorQuarternaryBrush}" />
             </Grid>
         </NavigationView>
+
+        <!-- A photo at full size, over everything else. -->
+        <Grid x:Name="Viewer" Grid.Row="1" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Visibility="Collapsed" KeyDown="OnViewerKey">
+            <Button Click="OnCloseViewer" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Padding="10" Style="{StaticResource SubtleButtonStyle}"
+                    ToolTipService.ToolTip="Close (Esc)" AutomationProperties.Name="Close photo">
+                <FontIcon Glyph="&#xE711;" FontSize="16" />
+            </Button>
+        </Grid>
 
         <!-- Shown instead of everything else when the notes can't be opened. -->
         <StackPanel x:Name="Problem" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="440" Visibility="Collapsed">

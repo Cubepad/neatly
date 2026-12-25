@@ -197,14 +197,8 @@ fun NoteCard(
                     val known = ImageRatios.get(name)
                     val photoOnly = note.title.isBlank() && note.content.isBlank()
                     val ratio = (known ?: 4f / 3f).coerceIn(if (compact) 1.6f else if (photoOnly) 0.62f else 0.8f, 2.4f)
-                    AsyncImage(
-                        model = ImageStore.model(name),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        onSuccess = { s ->
-                            val w = s.painter.intrinsicSize.width; val h = s.painter.intrinsicSize.height
-                            if (w > 0f && h > 0f && w.isFinite() && h.isFinite()) ImageRatios.put(name, w / h)
-                        },
+                    NotePhoto(
+                        name, null, ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(6.dp)

@@ -22,7 +22,7 @@ public sealed class SyncerTests : IDisposable
         IReadOnlyList<FileEntry> ISyncFolder.Files(string f) => Files_(f);
         public byte[]? Read(string p, int max) => Files.TryGetValue(p, out var f) && f.Data.Length <= max ? f.Data : null;
         public void Write(string p, byte[] d) { if (FailAfter-- <= 0) throw new IOException("Disk full"); Files[p] = (d, ++Clock); }
-        public void Delete(string p) => Files.Remove(p);
+        public void Delete(string p) { foreach (var k in Files.Keys.Where(k => k == p || k.StartsWith(p + "/")).ToList()) Files.Remove(k); }
 
         /// <summary>Copies another device's own files here, as Syncthing would: exactly, deletions included.</summary>
         public void CopyFrom(Folder o, string device, Func<string, bool>? only = null)
@@ -43,7 +43,7 @@ public sealed class SyncerTests : IDisposable
         public Note Note(string id) => Store.Notes.Single(n => n.Id == id);
         public Note Only => Store.Notes.Single();
         public void Edit(Note n, Action<Note> change) { var was = NoteStore.Snapshot(n); change(n); Store.Close(n, was); }
-        public string Look() => string.Join("\n", Store.Notes.Where(n => Store.IsStored(n.Id)).OrderBy(n => n.Id).Select(n => NoteStore.Local(n)).Select(n => string.Join("|", n.Title, n.Text, n.IsChecklist, n.Color, n.Pinned, n.Archived, n.Trashed, string.Join(",", n.Items), string.Join(",", n.Labels.Order()))))
+        public string Look() => string.Join("\n", Store.Notes.Where(n => Store.IsStored(n.Id)).OrderBy(n => n.Id).Select(n => NoteStore.Local(n)).Select(n => string.Join("|", n.Title, n.Text, n.IsChecklist, n.Color, n.Pinned, n.Archived, n.Trashed, string.Join(",", n.Items), string.Join(",", n.Labels.Order()), string.Join(",", n.Photos))))
             + "\n" + string.Join(",", Store.Labels.Select(l => l.Id + l.Name));
     }
 
@@ -336,7 +336,7 @@ public sealed class SyncerTests : IDisposable
         var (a, b) = Two();
         a.Store.Create();
         Assert.Equal(0, a.Sync.Sync().Written);
-        // A photo-only note from Android, which Windows can't show yet.
+        // A note with only a photo, which hasn't arrived.
         var photo = SyncId.New(); var id = SyncId.New();
         var doc = LocalChanges.Absorb(null, id, new() { Photos = [photo], ChangedAt = 5 }, a.Sync.DeviceId, _ => true);
         var note = a.Store.ApplySynced(id, LocalChanges.View(doc, _ => true));
@@ -414,9 +414,121 @@ public sealed class SyncerTests : IDisposable
         var c = Make("C"); Write(c, "Mine"); c.Sync = Syncer.Start(c.Store, c.Folder, "third password", "C", "1.0"); c.Sync.Sync();
         Copy(a, c);
         Assert.Throws<SyncStoppedException>(() => c.Sync.Sync());
-        c.Sync.UseKeyOf(a.Sync.DeviceId, "a new password"); c.Sync.Sync();
+        var beach = WithPhoto(c, "Beach"); // Written with the old key, or not at all.
+        c.Sync.UseKey(Syncer.OpenKey(c.Folder, "a new password", except: c.Sync.KeyId)!); c.Sync.Sync();
         Settle(a, b, c);
-        Assert.Equal(2, a.Store.Notes.Count);
+        Assert.Equal(3, a.Store.Notes.Count);
+        Assert.NotNull(a.Store.Photos.Read(beach));
+    }
+
+    // ---- Photos --------------------------------------------------------------------------------
+
+    /// <summary>The start of a PNG, which is all that's checked before it's decoded.</summary>
+    private static byte[] Png(int size = 100, int width = 40, int height = 30)
+    {
+        var d = new byte[size]; Random.Shared.NextBytes(d);
+        ((byte[])[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R', 0, 0, (byte)(width >> 8), (byte)width, 0, 0, (byte)(height >> 8), (byte)height]).CopyTo(d, 0);
+        return d;
+    }
+    private static string WithPhoto(Pc p, string title) { var name = p.Store.Photos.Add(Png()); p.Store.AddPhotos(Write(p, title), [name]); return name; }
+    private static string[] PhotoFiles(Pc p, Pc of) => [.. p.Folder.Files_(of.Sync.DeviceId + "/photos").Select(f => f.Name)];
+
+    [Fact]
+    public void PhotosAreStoredOnceAndRepaired()
+    {
+        var all = Pair(3); var (a, b, c) = (all[0], all[1], all[2]);
+        var photo = WithPhoto(a, "Beach"); Settle(all);
+        foreach (var p in all) Assert.Equal(a.Store.Photos.Read(photo), p.Store.Photos.Read(photo));
+        Assert.Equal((1, 0, 0), (PhotoFiles(c, a).Length, PhotoFiles(c, b).Length, PhotoFiles(c, c).Length));
+        // The device that wrote it is gone for good.
+        foreach (var k in b.Folder.Files.Keys.Where(k => k.StartsWith(a.Sync.DeviceId)).ToList()) { b.Folder.Files.Remove(k); c.Folder.Files.Remove(k); }
+        b.Sync.Sync(); Copy(b, c); c.Sync.Sync();
+        Assert.Equal((1, 0), (PhotoFiles(b, b).Length, PhotoFiles(c, c).Length));
+    }
+
+    [Fact]
+    public void ALatePhotoIsWaitedForAndABadOneRefused()
+    {
+        var (a, b) = Two();
+        var photo = WithPhoto(a, "Beach"); a.Sync.Sync();
+        b.Folder.CopyFrom(a.Folder, a.Sync.DeviceId, k => !k.Contains("/photos/"));
+        Assert.Equal(1, b.Sync.Sync().PhotosWaiting);
+        var path = $"{a.Sync.DeviceId}/photos/{photo}";
+        foreach (var bad in (byte[][])[[1, 2, 3], KeyOf(a).Seal(path, "<html>"u8.ToArray()), KeyOf(a).Seal(path, Png(width: 5000)), KeyOf(a).Seal(path + "x", Png())])
+        {
+            b.Folder.Files[path + ".nsync"] = (bad, 1);
+            Assert.Equal(1, b.Sync.Sync().PhotosWaiting);
+            Assert.False(b.Store.Photos.Has(photo));
+        }
+        Copy(a, b);
+        Assert.Equal(0, b.Sync.Sync().PhotosWaiting);
+        Assert.True(b.Store.Photos.Has(photo));
+    }
+
+    [Fact]
+    public void PhotosNobodyWantsLeaveTheFolder()
+    {
+        var (a, b) = Two();
+        var (off, deleted, kept) = (WithPhoto(a, "Off"), WithPhoto(a, "Deleted"), WithPhoto(a, "Kept")); Settle(a, b);
+        a.Store.RemovePhoto(a.Store.Notes.Single(n => n.Title == "Off"), off);
+        a.Store.DeleteForever([a.Store.Notes.Single(n => n.Title == "Deleted")]);
+        a.Sync.Sync();
+        Assert.Equal(3, PhotoFiles(a, a).Length); // The other device doesn't know yet.
+        Settle(a, b);
+        Assert.Equal(new[] { off, kept }.Order(), PhotoFiles(a, a).Select(f => f[..^6]).Order());
+        Reopen(a);
+        a.Skew = 29L * 24 * 3600_000; a.Sync.Sync(); Assert.Equal(2, PhotoFiles(a, a).Length);
+        a.Skew = 31L * 24 * 3600_000; a.Sync.Sync(); Assert.Equal([kept + ".nsync"], PhotoFiles(a, a));
+        // Putting it back writes it again.
+        a.Store.PutBackPhoto(a.Store.Notes.Single(n => n.Title == "Off"), off, 0); a.Sync.Sync();
+        Assert.Equal(2, PhotoFiles(a, a).Length);
+    }
+
+    [Fact]
+    public void ADeviceThatIsntUsedAnyMoreCanBeRemoved()
+    {
+        var all = Pair(3); var (a, b, c) = (all[0], all[1], all[2]);
+        var photo = WithPhoto(b, "Beach"); b.Sync.Sync(); Copy(b, a);
+        a.Sync.Sync(); a.Sync.RemoveDevice(b.Sync.DeviceId); a.Sync.Sync();
+        Assert.Equal("Beach", a.Only.Title);
+        Assert.DoesNotContain(a.Folder.Files.Keys, k => k.StartsWith(b.Sync.DeviceId));
+        Assert.Equal([photo + ".nsync"], PhotoFiles(a, a));
+        Copy(a, c); c.Folder.CopyFrom(a.Folder, b.Sync.DeviceId); c.Sync.Sync();
+        Assert.Equal("Beach", c.Only.Title);
+        Assert.Throws<ArgumentException>(() => a.Sync.RemoveDevice("../x"));
+        // It was still in use after all. It says so, rather than deleting anything.
+        b.Folder.Files.Clear(); foreach (var (k, v) in a.Folder.Files) b.Folder.Files[k] = v;
+        Assert.Equal(SyncProblem.OwnFilesMissing, Assert.Throws<SyncStoppedException>(() => b.Sync.Sync()).Problem);
+        b.Sync.WriteAllAgain(); Settle(all);
+        Assert.Single(b.Store.Notes);
+    }
+
+    [Fact]
+    public void PhotosOnThisPc()
+    {
+        var a = Make("A"); var photos = a.Store.Photos;
+        var name = WithPhoto(a, "Beach"); var note = a.Only;
+        var copy = a.Store.Duplicate(note);
+        Assert.NotEqual(name, copy.Photos.Single());
+        Assert.Equal(photos.Read(name), photos.Read(copy.Photos.Single()));
+        Assert.Throws<ArgumentException>(() => photos.Read("../notes"));
+        Assert.Throws<InvalidDataException>(() => photos.Add("not a photo"u8.ToArray()));
+        var dir = Path.Combine(a.Path, "photos");
+        // One photo's file can't stand in for another's, and nothing shows what's in it.
+        File.Copy(Path.Combine(dir, name + ".photo"), Path.Combine(dir, copy.Photos.Single() + ".photo"), overwrite: true);
+        Assert.Null(photos.Read(copy.Photos.Single()));
+        Assert.DoesNotContain("PNG", Encoding.Latin1.GetString(File.ReadAllBytes(Path.Combine(dir, name + ".photo"))));
+        // Only old ones that no note has are cleaned up.
+        a.Store.RemovePhoto(note, name); a.Store.CleanUpPhotos(); Assert.True(photos.Has(name));
+        foreach (var f in Directory.GetFiles(dir)) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddDays(-2));
+        a.Store.CleanUpPhotos();
+        Assert.Equal([copy.Photos.Single()], photos.Names());
+        Assert.DoesNotContain("photos", Encoding.UTF8.GetString(a.Store.Export().Save()));
+
+        byte[] Jpeg(int w, int h) => [0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xC0, 0, 11, 8, (byte)(h >> 8), (byte)h, (byte)(w >> 8), (byte)w, 1, 1, 0x11, 0, 0xFF, 0xDA];
+        Assert.True(PhotoStore.IsPhoto(Jpeg(4096, 10)));
+        Assert.False(PhotoStore.IsPhoto(Jpeg(4097, 10))); Assert.False(PhotoStore.IsPhoto(Jpeg(10, 0)));
+        for (var i = 0; i < 17; i++) Assert.False(PhotoStore.IsPhoto(Jpeg(10, 10).AsSpan(0, i)));
     }
 
     [Fact]
@@ -493,7 +605,7 @@ public sealed class SyncerTests : IDisposable
                 case 3 when n is { IsChecklist: false }: p.Edit(n, x => x.Content = Text()); break;
                 case 4 or 5 when n is { IsChecklist: true, Items.Count: > 0 }: p.Edit(n, x => { var i = x.Items[r.Next(x.Items.Count)]; if (r.Next(2) == 0) i.Checked = !i.Checked; else i.Text = Text(); }); break;
                 case 6 when n is { IsChecklist: true }: p.Edit(n, x => { if (x.Items.Count > 1 && r.Next(2) == 0) x.RemoveItem(x.Items[r.Next(x.Items.Count)]); else x.InsertItem(r.Next(x.Items.Count + 1)).Text = Text(); }); break;
-                case 7 when n != null: p.Store.SetPinned(n, !n.IsPinned); break;
+                case 7 when n != null: if (r.Next(2) == 0) p.Store.SetPinned(n, !n.IsPinned); else if (n.Photos.Count > 0 && r.Next(3) == 0) p.Store.RemovePhoto(n, n.Photos[r.Next(n.Photos.Count)]); else p.Store.AddPhotos(n, [p.Store.Photos.Add(Png())]); break;
                 case 8 when n != null: p.Store.SetLabel(n, p.Store.AddLabel("L" + r.Next(3)).Id, true); break;
                 case 9 when p.Store.Labels.Any() && r.Next(3) == 0: p.Store.DeleteLabel(p.Store.Labels.First()); break;
                 case 10 when n != null: if (n.IsTrashed) p.Store.Untrash(n); else p.Store.Trash(n); break;
@@ -506,6 +618,7 @@ public sealed class SyncerTests : IDisposable
         }
         Settle(all);
         foreach (var p in all) { var was = p.Look(); Reopen(p); Assert.Equal(was, p.Look()); }
-        Settle(all);
+        Settle(all); Settle(all);
+        foreach (var p in all) Assert.Equal([], p.Store.Notes.SelectMany(n => n.Photos).Except(p.Store.Photos.Names()));
     }
 }

@@ -13,6 +13,7 @@ class NeatlyApplication : Application(), SingletonImageLoader.Factory {
         com.example.neatly.data.NeatlyDatabase.warmUp(this)
         com.example.neatly.ui.components.ImageRatios.load(this)
         com.example.neatly.data.AutoBackup.load(this)
+        com.example.neatly.data.FolderSync.load(this)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

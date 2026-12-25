@@ -40,9 +40,21 @@ A private notes app for Android. Your notes, checklists, photos and reminders li
 - **Locked notes.** Put sensitive notes behind your fingerprint, face or screen lock, or lock the whole app. If you remove your phone's screen lock, locked notes can't be recovered.
 - **Rarely online.** Neatly only goes online to fetch link previews, which contacts the linked website. You can turn that off in Settings. Dictation uses your phone's own speech service.
 
+## Syncing with your PC
+
+Neatly has a [Windows app](windows/README.md), and the two can keep the same notes. It's free, with no account and no Neatly server: a file syncing app such as [Syncthing](https://syncthing.net) copies a folder of encrypted files between your own devices.
+
+1. Install a file syncing app on each device, then make a new, empty folder and share it between them.
+2. On one device, open **Sync** in Neatly (on Android it's in Settings), choose that folder and make a sync password.
+3. When that device's files have arrived on the next one, open **Sync** there, choose the same folder and type the same password.
+
+Notes, checklists, photos, labels and reminders sync. **Locked notes don't:** they stay on the device where you locked them, and locking a note removes it from your other devices. If you change the same text on two devices before they sync, the later one shows and the other is kept in Version history.
+
+Sync isn't a backup. Something you delete on one device is deleted on all of them.
+
 ## Backing up your notes
 
-Your notes are only on your phone, so it's worth keeping a backup. Both options are in Settings:
+Unless you sync, your notes are only on your phone, so it's worth keeping a backup. Both options are in Settings:
 
 - **Automatic backups** save a password-protected copy every day or week to a folder you choose. If you forget the password, those backups can't be opened.
 - **Back up notes** saves a copy whenever you like. This file isn't encrypted, so keep it somewhere safe.

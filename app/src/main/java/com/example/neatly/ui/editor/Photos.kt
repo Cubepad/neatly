@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.example.neatly.data.ImageStore
+import com.example.neatly.ui.components.NotePhoto
 import com.example.neatly.ui.components.rememberHaptics
 
 enum class PhotoAction { View, Cover, Earlier, Later, Share, Arrange, Remove }
@@ -42,14 +43,8 @@ fun PhotoStrip(images: List<String>, onAction: (PhotoAction, Int) -> Unit) {
     @Composable
     fun Photo(i: Int, modifier: Modifier) {
         Box(modifier) {
-            AsyncImage(
-                model = ImageStore.model(images[i]),
-                contentDescription = "Photo ${i + 1}. Long-press for options",
-                contentScale = ContentScale.Crop,
-                onSuccess = { s ->
-                    val sz = s.painter.intrinsicSize
-                    if (sz.width > 0f && sz.height > 0f && sz.width.isFinite() && sz.height.isFinite()) com.example.neatly.ui.components.ImageRatios.put(images[i], sz.width / sz.height)
-                },
+            NotePhoto(
+                images[i], "Photo ${i + 1}. Long-press for options", ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
                     .combinedClickable(

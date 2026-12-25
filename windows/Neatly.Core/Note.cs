@@ -57,8 +57,14 @@ public sealed class Note
     public bool IsBlank => string.IsNullOrWhiteSpace(Title) && string.IsNullOrWhiteSpace(Content)
         && Items.All(i => string.IsNullOrWhiteSpace(i.Text)) && _json["images"] is not JsonArray { Count: > 0 } && Photos.Count == 0;
 
-    /// <summary>The names of photos added on another device. Windows can't show them yet, but must know they're there.</summary>
+    /// <summary>The names of its photos, in order. See <see cref="PhotoStore"/>. One from another device may not have arrived yet.</summary>
     public IReadOnlyList<string> Photos => [.. (_json["photos"] as JsonArray ?? []).Select(p => p is JsonValue v && v.TryGetValue(out string? s) ? s : null).OfType<string>()];
+
+    internal void SetPhotos(IReadOnlyList<string> names)
+    {
+        if (names.Count > 0) _json["photos"] = new JsonArray([.. names.Select(p => (JsonNode)p)]); else _json.Remove("photos");
+        Touch();
+    }
 
     /// <summary>What two copies of the same note have in common, to avoid restoring a note that's already here.</summary>
     internal string Fingerprint => $"{CreatedAt}|{Title}|{Content}|{IsChecklist}|{string.Join('\u0001', Items.Select(i => i.Text + i.Checked))}";
@@ -151,6 +157,6 @@ public sealed class NoteVersion(JsonObject json)
         ["title"] = n.Title, ["content"] = n.Content, ["isChecklist"] = n.IsChecklist, ["items"] = n.Json["items"]?.DeepClone(), ["savedAt"] = NoteStore.Now,
     });
 
-    internal bool SameTextAs(NoteVersion o) =>
+    public bool SameTextAs(NoteVersion o) =>
         Title == o.Title && Content == o.Content && IsChecklist == o.IsChecklist && JsonNode.DeepEquals(json["items"], o.Json["items"]);
 }

@@ -15,7 +15,12 @@ import androidx.compose.runtime.DisposableEffect
 import com.example.neatly.data.ThemeMode
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.neatly.data.FolderSync
+import kotlinx.coroutines.launch
 import com.example.neatly.ui.NeatlyViewModel
 import com.example.neatly.ui.Screen
 import com.example.neatly.ui.theme.NeatlyTheme
@@ -30,6 +35,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleIntent(intent)
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { FolderSync.whileOpen(this@MainActivity) } }
 
         setContent {
             val settings by vm.settings.collectAsStateWithLifecycle()
@@ -56,6 +62,7 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         backgroundedAt = SystemClock.elapsedRealtime()
+        FolderSync.soon(this)
     }
 
     override fun onStart() {

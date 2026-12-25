@@ -38,13 +38,17 @@ public sealed partial class NoteStore : IDisposable
     private readonly List<(Note Note, bool First)> _saving = [];
     private SqliteTransaction? _transaction;
 
+    public PhotoStore Photos { get; }
+    /// <summary>A note, label or deletion was saved here, rather than by sync.</summary>
+    public event Action? Changed;
+
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public IReadOnlyCollection<Note> Notes => _notes.Values;
     public IEnumerable<Label> Labels => _labels.Values.OrderBy(l => l.Name, StringComparer.CurrentCultureIgnoreCase);
     /// <summary>How many entries couldn't be read. They're left alone in the file.</summary>
     public int Unreadable { get; private set; }
 
-    private NoteStore(SqliteConnection db, byte[] key) => (_db, _key) = (db, key);
+    private NoteStore(SqliteConnection db, byte[] key, string folder) => (_db, _key, Photos) = (db, key, new(Path.Combine(folder, "photos"), key));
 
     // ---- Opening -----------------------------------------------------------------------------
 
@@ -54,7 +58,7 @@ public sealed partial class NoteStore : IDisposable
         var file = Path.Combine(folder, "notes.db");
         var key = LoadKey(Path.Combine(folder, "notes.key"), File.Exists(file) && new FileInfo(file).Length > 0, protector);
         var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Pooling = false, DefaultTimeout = 1 }.ToString());
-        var store = new NoteStore(db, key);
+        var store = new NoteStore(db, key, folder);
         try
         {
             db.Open();
@@ -169,6 +173,7 @@ public sealed partial class NoteStore : IDisposable
         note.Dirty = false;
         _saving.Add((note, _stored.Add(note.Id)));
         if (_transaction == null) _saving.Clear();
+        Changed?.Invoke();
     }
 
     /// <summary>
@@ -205,6 +210,14 @@ public sealed partial class NoteStore : IDisposable
     public void Untrash(Note note) => Change([note], n => { n.IsTrashed = false; n.TrashedAt = null; });
     public void SetLabel(Note note, string labelId, bool on) => Change([note], n => n.LabelIds = on ? [.. n.LabelIds, labelId] : [.. n.LabelIds.Where(l => l != labelId)]);
 
+    public void AddPhotos(Note note, IEnumerable<string> names) => Change([note], n => n.SetPhotos([.. n.Photos, .. names]));
+    public void RemovePhoto(Note note, string name) => Change([note], n => n.SetPhotos([.. n.Photos.Where(p => p != name)]));
+    /// <summary>Puts a photo back where it was.</summary>
+    public void PutBackPhoto(Note note, string name, int index) => Change([note], n => { if (!n.Photos.Contains(name)) n.SetPhotos([.. n.Photos.Take(index), name, .. n.Photos.Skip(index)]); });
+
+    /// <summary>Deletes photos that no note has any more.</summary>
+    public void CleanUpPhotos() => Photos.CleanUp(_notes.Values.SelectMany(n => n.Photos).ToHashSet());
+
     /// <summary>Undoes archiving or trashing, including the pin those take away.</summary>
     public void PutBack(Note note, bool pinned, bool archived) =>
         Change([note], n => { n.IsTrashed = false; n.TrashedAt = null; n.IsArchived = archived; n.IsPinned = pinned; });
@@ -216,7 +229,9 @@ public sealed partial class NoteStore : IDisposable
         json["syncId"] = SyncId.New();
         json["title"] = string.IsNullOrWhiteSpace(note.Title) ? "" : note.Title + " (copy)";
         json["pinned"] = false; json["reminderAt"] = null; json["createdAt"] = now; json["updatedAt"] = now;
-        json.Remove("images"); json.Remove("photos"); json.Remove("changedAt"); // Each photo belongs to one note.
+        json.Remove("images"); json.Remove("photos"); json.Remove("changedAt");
+        // Each photo belongs to one note. One that hasn't arrived yet can't be copied.
+        if (note.Photos.Select(Photos.Copy).OfType<string>().ToList() is { Count: > 0 } photos) json["photos"] = new JsonArray([.. photos.Select(p => (JsonNode)p)]);
         var copy = new Note(json) { Dirty = true };
         _notes[copy.Id] = copy;
         Save(copy);
@@ -309,6 +324,7 @@ public sealed partial class NoteStore : IDisposable
     {
         label.Json["changedAt"] = Math.Max(Revive(label.Id), (Note.Long(label.Json, "changedAt") ?? 0) + 1);
         Put(LabelKind, label.Id, label.Json);
+        Changed?.Invoke();
     }
 
     /// <summary>False if another label already has that name.</summary>
@@ -369,7 +385,7 @@ public sealed partial class NoteStore : IDisposable
                     var json = (JsonObject)source.Json.DeepClone();
                     json["labels"] = new JsonArray([.. Note.Str(json, "labels").Split(',').Select(s => long.TryParse(s, out var n) ? numbers.GetValueOrDefault(n) : null).OfType<string>().Distinct().Select(s => (JsonNode)s)]);
                     foreach (var key in (string[])["createdAt", "updatedAt"]) if (Note.Long(json, key) == null) json[key] = Now;
-                    json.Remove("changedAt");
+                    json.Remove("changedAt"); json.Remove("photos");
                     var id = SyncId.Clean(Note.Str(json, "syncId"));
                     if (id != null && _notes.GetValueOrDefault(id) is { } current && source.UpdatedAt > current.UpdatedAt)
                     {
@@ -411,7 +427,7 @@ public sealed partial class NoteStore : IDisposable
             {
                 var json = (JsonObject)n.Json.DeepClone();
                 json["labels"] = string.Join(',', n.LabelIds.Where(numbers.ContainsKey).Select(l => numbers[l]));
-                json.Remove("changedAt");
+                json.Remove("changedAt"); json.Remove("photos"); // Backups have no photos.
                 return json;
             })]),
         });
@@ -424,6 +440,7 @@ public sealed partial class NoteStore : IDisposable
         var at = Math.Max(Now, changedAt + 1);
         _deleted[id] = (kind, at);
         Put(DeletedKind, id, new JsonObject { ["kind"] = kind, ["deletedAt"] = at });
+        Changed?.Invoke();
     }
 
     /// <summary>Forgets that an id was deleted, and returns a change time that beats the deletion.</summary>

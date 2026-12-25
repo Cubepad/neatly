@@ -48,6 +48,8 @@ public sealed partial class NoteEditor : UserControl
 
     /// <summary>The user changed the text.</summary>
     public event Action? Edited;
+    /// <summary>A picture, such as a screenshot, was pasted. The text can't hold it.</summary>
+    public event Action<Windows.Storage.Streams.IRandomAccessStreamReference>? PicturePasted;
     /// <summary>The cursor or text changed, so toolbar buttons may need to light up.</summary>
     public event Action? StateChanged;
 
@@ -83,7 +85,7 @@ public sealed partial class NoteEditor : UserControl
     /// Shows a note. Returns false, leaving the box read-only, if Windows couldn't hold the text
     /// exactly, because editing it could then damage the note.
     /// </summary>
-    public bool Load(string content, bool readOnly = false)
+    public bool Load(string content, bool readOnly = false, int cursor = 0)
     {
         _busy = true;
         _original = content;
@@ -96,7 +98,7 @@ public sealed partial class NoteEditor : UserControl
         var exact = _exact = ReadBox() == text;
         _readOnly = readOnly;
         _busy = false;
-        if (exact) { Restyle(); var at = Settle(0); Select(at, at); }
+        if (exact) { Restyle(); var at = Settle(Math.Clamp(cursor, 0, text.Length)); Select(at, at); }
         else _box.Document.SetText(TextSetOptions.None, text.Replace('\n', '\r'));
         _box.IsReadOnly = readOnly || !exact;
         StateChanged?.Invoke();
@@ -288,11 +290,12 @@ public sealed partial class NoteEditor : UserControl
 
     private async void OnPaste(object sender, TextControlPasteEventArgs e)
     {
-        e.Handled = true; // Plain text only: fonts and pictures from elsewhere have no place in the format.
+        e.Handled = true; // Plain text only: fonts from elsewhere have no place in the format.
         try
         {
             var data = Clipboard.GetContent();
             if (data.Contains(StandardDataFormats.Text)) Replace(LineEndings.Normalize(await data.GetTextAsync()));
+            else if (data.Contains(StandardDataFormats.Bitmap)) PicturePasted?.Invoke(await data.GetBitmapAsync());
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException) { /* Another app is using the clipboard. */ }
     }

@@ -3,6 +3,7 @@ package com.example.neatly.sync
 import com.example.neatly.data.Deletion
 import com.example.neatly.data.ReminderRepeat
 import com.example.neatly.data.SyncId
+import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import java.util.Base64
 
@@ -36,6 +37,10 @@ class SyncReport {
     val tooBig = mutableListOf<String>()
     var devices = emptyList<OtherDevice>()
     var written = 0
+    /** Names of photos that arrived. */
+    val photosArrived = mutableListOf<String>()
+    /** Photos that notes here have but that haven't arrived in the folder yet. */
+    var photosWaiting = 0
 }
 
 /** What the [Syncer] needs to know about every stored note, without reading them all. */
@@ -78,6 +83,44 @@ interface SyncStore {
     /** Deletes notes that have been in the trash for [days] days, and returns their ids. */
     suspend fun purgeTrash(days: Int): List<String>
     val trashDays: Int
+
+    val photos: SyncPhotos
+}
+
+/** The photos on this device, by the names in spec/sync.md. */
+interface SyncPhotos {
+    fun names(): Set<String>
+    /** The JPEG or PNG, or null if it can't be read. */
+    fun read(name: String): ByteArray?
+    suspend fun save(name: String, image: ByteArray)
+
+    companion object {
+        const val MAX_BYTES = 32 * 1024 * 1024
+        private const val MAX_SIDE = 4096
+        private val PNG = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
+        /** A JPEG or PNG of a sensible size, going by its first bytes. Checked before anything tries to decode it. */
+        fun isPhoto(d: ByteArray): Boolean {
+            fun byte(i: Int) = d[i].toInt() and 0xFF
+            fun short(i: Int) = byte(i) shl 8 or byte(i + 1)
+            fun fits(w: Int, h: Int) = w in 1..MAX_SIDE && h in 1..MAX_SIDE
+            if (d.size > MAX_BYTES) return false
+            if (d.size > 24 && d.copyOf(8).contentEquals(PNG))
+                return d.copyOfRange(12, 16).contentEquals("IHDR".toByteArray()) && fits(short(16) shl 16 or short(18), short(20) shl 16 or short(22))
+            if (d.size < 4 || short(0) != 0xFFD8) return false
+            var i = 2
+            while (i + 9 < d.size) {
+                if (byte(i) != 0xFF) return false
+                val marker = byte(i + 1)
+                if (marker == 0xFF) { i++; continue } // Padding.
+                if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) return fits(short(i + 7), short(i + 5))
+                val length = short(i + 2)
+                if (length < 2 || marker == 0xD9 || marker == 0xDA) return false
+                i += 2 + length
+            }
+            return false
+        }
+    }
 }
 
 /**
@@ -107,13 +150,26 @@ class Syncer private constructor(
     suspend fun changePassword(password: String) = save(state.copy(keyJson = state.key.lock(password), wroteAt = 0))
 
     /** Switches to another device's key, after [SyncProblem.TwoKeys], and writes everything again with it. */
-    suspend fun useKeyOf(deviceId: String, password: String) {
-        val key = SyncKey.unlock(keysIn(folder).getValue(deviceId), password)
+    suspend fun useOtherKey(password: String) {
+        val key = openAny(keysIn(folder).values.filter { SyncKey.idIn(it) != keyId }, password)
+        // These were locked with the old key. The next sync writes them again.
+        for (name in photosIn(deviceId)) folder.delete(photoPath(deviceId, name) + EXTENSION)
         save(state.copy(key = key, keyJson = key.lock(password), wroteAt = 0), writeAll = true)
     }
 
     /** Puts this device's files back after [SyncProblem.OwnFilesMissing]. */
     suspend fun writeAllAgain() = save(state.copy(started = false), writeAll = true)
+
+    /**
+     * Takes a device that's no longer used out of the folder, after merging everything it wrote. This is
+     * the only time a device touches another's files. If that device is still in use, it notices.
+     */
+    suspend fun removeDevice(id: String) {
+        require(id != deviceId && isId(id))
+        sync()
+        folder.delete(id)
+        sync()
+    }
 
     private suspend fun save(new: State, writeAll: Boolean = false) = safely {
         state = new
@@ -165,6 +221,8 @@ class Syncer private constructor(
         /** For notes that may have something to clear, every other device's version of them. */
         val others: Map<String, List<SyncDoc?>>,
         val own: Set<String>, val full: Boolean, val idInUse: Boolean,
+        /** Which other devices' subfolders have each photo. */
+        val photos: Map<String, List<String>>, val ownPhotos: Set<String>,
     )
 
     private fun open(path: String): ByteArray? = folder.read(path + EXTENSION, MAX_BYTES + 1024)?.let { state.key.open(path, it) }
@@ -184,6 +242,9 @@ class Syncer private constructor(
     private fun list(device: String): List<Triple<String, String, FileEntry>> = FOLDERS.flatMap { f ->
         folder.files("$device/$f").mapNotNull { e -> e.name.removeSuffix(EXTENSION).takeIf { it.length < e.name.length && isId(it) }?.let { Triple(f, it, e) } }
     }
+
+    private fun photoPath(device: String, name: String) = "$device/$PHOTOS/$name"
+    private fun photosIn(device: String) = folder.files("$device/$PHOTOS").filter { it.name.endsWith(EXTENSION) }.map { it.name.removeSuffix(EXTENSION) }.filter(LocalChanges::isPhotoName)
 
     private class Details(val name: String? = null, val trashDays: Int? = null, val writes: Long? = null, val wroteAt: Long? = null)
     private fun details(device: String): Details = try {
@@ -234,13 +295,18 @@ class Syncer private constructor(
         val leftovers = found.filter { it.doc != null }.groupBy { it.id }
             .filter { (id, same) -> docs[id]?.doc?.hasLeftovers == true || same.any { it.doc!!.hasLeftovers || it.doc.isRecord } }
             .mapValues { (id, _) -> others.map { theirs(it, id) } }
-        return Scan(about, found, leftovers, own, full, idInUse)
+        val photos = others.flatMap { d -> photosIn(d).map { it to d } }.groupBy({ it.first }, { it.second })
+        return Scan(about, found, leftovers, own, full, idInUse, photos, if (idInUse) emptySet() else photosIn(deviceId).toSet())
     }
 
     // ---- 2. Merging it with the store ------------------------------------------------------
 
     private class ToWrite(val where: String, val id: String, val doc: SyncDoc, val json: ByteArray)
-    private class Changes(val files: List<ToWrite>, val unwanted: List<Pair<String, String>>, val device: ByteArray?)
+    private class Changes(val files: List<ToWrite>, val unwanted: List<Pair<String, String>>, val device: ByteArray?) {
+        /** Every photo that belongs to a note, and what this device should take out of the folder. */
+        val photos = HashSet<String>()
+        val unwantedPhotos = ArrayList<String>()
+    }
 
     private suspend fun set(id: String, doc: SyncDoc): Entry {
         val e = docs.getOrPut(id) { Entry(doc) }
@@ -257,7 +323,7 @@ class Syncer private constructor(
         labels = store.labels().associateByTo(HashMap()) { it.syncId }
     }
 
-    /** Locked notes don't sync yet: that needs their own key. Until then nothing here or from elsewhere touches them. */
+    /** Locked notes stay on this device, so nothing from elsewhere touches them. */
     private fun waits(id: String) = stored[id]?.locked == true || isHeld(id)
 
     /** Stamps everything that's changed here since last time. Do this soon after a change, so its time is right. */
@@ -271,6 +337,8 @@ class Syncer private constructor(
                 else LocalChanges.absorb(was, n.syncId, notMovedOn(was, note), deviceId) { it in labels || it in docs }
             }
         }
+        // Locking a note takes it out of sync: to the other devices, it's deleted. Unlocking it brings it back.
+        for (n in stored.values) if (n.locked) docs[n.syncId]?.doc?.let { was -> if (!was.gone) set(n.syncId, LocalChanges.delete(was, n.syncId, SyncDoc.NOTE, n.changedAt, deviceId)) }
         for (d in store.deletions()) {
             if (d.kind != Deletion.NOTE && d.kind != Deletion.LABEL) continue
             val was = docs[d.syncId]?.doc
@@ -299,7 +367,8 @@ class Syncer private constructor(
         val changed = mutableSetOf<String>()
         for (f in files) {
             val theirs = f.doc!!
-            if (theirs.kind == SyncDoc.NOTE && waits(f.id)) continue // Not marked as read, so it's here again next time.
+            // Not marked as read, so it's here again next time. Agreeing that a locked note is gone from sync is fine, though.
+            if (theirs.kind == SyncDoc.NOTE && waits(f.id) && !(theirs.gone && docs[f.id]?.doc?.gone == true)) continue
             if (f.size > MAX_NOTE) { report.tooBig += f.id; continue }
             val mine = docs[f.id]?.doc
             if (mine != null && mine.kind != theirs.kind) continue
@@ -350,7 +419,7 @@ class Syncer private constructor(
                 state = state.copy(fullAt = clock())
                 for (path in files.keys - scan.files.mapTo(HashSet()) { it.path }) { files.remove(path); store.removeRecord(FILE, path) }
             }
-            changes = plan(own, report)
+            changes = plan(own, report).also { planPhotos(if (scan.idInUse) emptySet() else scan.ownPhotos, it) }
             saveState()
         }
 
@@ -527,11 +596,65 @@ class Syncer private constructor(
         for ((id, path) in changes.unwanted) if (id !in failed) try { folder.delete("$deviceId/$path$EXTENSION") } catch (e: IOException) { /* Next time. */ }
     }
 
-    /** A whole sync. [everything] reads every file again, not just those that look changed. */
-    suspend fun sync(everything: Boolean = false): SyncReport {
+    // ---- 4. Photos -------------------------------------------------------------------------
+
+    private suspend fun planPhotos(own: Set<String>, changes: Changes) {
+        val known = HashSet<String>()
+        for (e in docs.values) if (e.doc.kind == SyncDoc.NOTE) {
+            val gone = e.doc.gone
+            for (part in e.doc.parts.names) {
+                if (!part.startsWith("photos/")) continue
+                val name = part.substringAfter('/')
+                if (!LocalChanges.isPhotoName(name)) continue
+                known += name
+                if (!gone && e.doc.parts.number(part) != null) changes.photos += name
+            }
+        }
+        val unused = store.records(PHOTO).mapValues { it.value.toLong() }.toMutableMap()
+        for (name in own - changes.photos) {
+            val since = unused[name]?.takeIf { it <= clock() } ?: clock()
+            // If no note mentions it at all, every device knows its note was deleted. Otherwise a device
+            // that hasn't synced yet could still bring it back.
+            if (name !in known || since < clock() - 30 * DAY) { changes.unwantedPhotos += name; continue }
+            if (unused.remove(name) == null) store.putRecord(PHOTO, name, since.toString())
+        }
+        for (name in unused.keys) store.removeRecord(PHOTO, name)
+    }
+
+    /** Fetches photos that notes here are missing, and writes ones that no device's subfolder has. */
+    private suspend fun copyPhotos(changes: Changes, scan: Scan, report: SyncReport) {
+        if (!folder.exists) throw SyncStoppedException(SyncProblem.FolderMissing)
+        val here = store.photos.names()
+        val own = if (scan.idInUse) emptySet() else scan.ownPhotos
+        for (name in changes.photos) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val there = scan.photos[name].orEmpty()
+            try {
+                if (name in here) {
+                    if (name !in own && there.isEmpty()) store.photos.read(name)?.takeIf(SyncPhotos::isPhoto)?.let { photoPath(deviceId, name).let { path -> folder.write(path + EXTENSION, state.key.seal(path, it)) } }
+                } else {
+                    val image = (if (name in own) there + deviceId else there).firstNotNullOfOrNull { fetch(it, name) }
+                    if (image != null) { store.photos.save(name, image); report.photosArrived += name } else report.photosWaiting++
+                }
+            } catch (e: IOException) { /* Next time. */ }
+        }
+        for (name in changes.unwantedPhotos) try { folder.delete(photoPath(deviceId, name) + EXTENSION) } catch (e: IOException) { /* Next time. */ }
+    }
+
+    private fun fetch(device: String, name: String): ByteArray? = try {
+        folder.read(photoPath(device, name) + EXTENSION, SyncPhotos.MAX_BYTES + 1024)?.let { state.key.open(photoPath(device, name), it) }?.takeIf(SyncPhotos::isPhoto)
+    } catch (e: BadFileException) { null } catch (e: NewerFormatException) { null } // Still copying, or damaged.
+
+    /**
+     * A whole sync. [everything] reads every file again, not just those that look changed. Photos come
+     * last, so that a lot of them doesn't hold up the notes. [notesDone] is called once notes here have changed.
+     */
+    suspend fun sync(everything: Boolean = false, notesDone: suspend (SyncReport) -> Unit = {}): SyncReport {
         takeChanges()
         val report = SyncReport()
-        val changes = merge(read(everything), report)
+        val scan = read(everything)
+        val changes = merge(scan, report)
+        notesDone(report)
         val written = ArrayList<ToWrite>()
         try { write(changes, written) } finally {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
@@ -542,6 +665,7 @@ class Syncer private constructor(
             }
         }
         report.written = written.size
+        copyPhotos(changes, scan, report)
         return report
     }
 
@@ -556,10 +680,13 @@ class Syncer private constructor(
         private const val NOTES = "notes"
         private const val LABELS = "labels"
         private const val DELETED = "deleted"
+        private const val PHOTOS = "photos"
         private val FOLDERS = listOf(LABELS, NOTES, DELETED)
         private const val STATE = "state"
         private const val DOC = "doc"
         private const val FILE = "file"
+        /** Since when a photo of this device's in the folder hasn't been needed. */
+        private const val PHOTO = "photo"
 
         private fun isId(s: String) = s.isNotEmpty() && SyncId.clean(s) == s
 
@@ -578,10 +705,13 @@ class Syncer private constructor(
         /** Uses the key that's in the folder. Null if there's none yet, which means it hasn't finished copying. */
         suspend fun join(store: SyncStore, folder: SyncFolder, password: String, deviceName: String, version: String, clock: () -> Long = System::currentTimeMillis): Syncer? {
             val keys = keysIn(folder).values.ifEmpty { return null }
-            // Devices can have different passwords for a while after one is changed, and any of them will do.
-            val key = keys.firstNotNullOfOrNull { try { SyncKey.unlock(it, password) } catch (e: SyncKey.WrongPassword) { null } } ?: throw SyncKey.WrongPassword()
+            val key = openAny(keys, password)
             return turnOn(store, folder, key, key.lock(password), deviceName, version, clock)
         }
+
+        /** Devices can have different passwords for a while after one is changed, and any of them will do. */
+        private fun openAny(keys: Collection<String>, password: String): SyncKey =
+            keys.firstNotNullOfOrNull { try { SyncKey.unlock(it, password) } catch (e: SyncKey.WrongPassword) { null } } ?: throw SyncKey.WrongPassword()
 
         /** Working out a key from the password takes a while on purpose, so tests share one. */
         internal suspend fun turnOn(store: SyncStore, folder: SyncFolder, key: SyncKey, keyJson: String, name: String, version: String, clock: () -> Long = System::currentTimeMillis): Syncer {

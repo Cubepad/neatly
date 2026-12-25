@@ -129,6 +129,7 @@ private val Topics = listOf(
             "Locked notes lock again when you leave the app; you can choose how quickly in Settings.",
             "Screenshots are blocked while locked notes are on screen, and their reminders never show what they say.",
             "If you remove your phone's screen lock, Android deletes the key and locked notes can't be recovered.",
+            "Locked notes never sync. If you lock a note that syncs, it's removed from your other devices and stays on this one.",
             "Want the whole app behind your fingerprint? Turn on App lock in Settings › Privacy & security.",
         ),
     ),
@@ -173,9 +174,19 @@ private val Topics = listOf(
         ),
     ),
     HelpTopic(
+        "Sync", "The same notes on every device", Icons.Rounded.Sync, MaterialShapes.Cookie6Sided,
+        listOf(
+            "Settings › Sync keeps your notes, checklists, photos, labels and reminders the same on your phone, tablet and Windows PC.",
+            "It works through a folder that an app such as Syncthing copies between your devices, so there's no account and nothing to pay for. Everything in the folder is encrypted with your sync password.",
+            "Set up one device first. When its files have arrived on the next one, choose the same folder there and type the same password.",
+            "You can edit on several devices, even offline. Changes to different parts of a note or list are combined. If the same text was changed in two places, the newer one is shown and the other goes into Version history.",
+            "Neatly syncs a few seconds after each change. When it's closed, Android lets it check about every 15 minutes.",
+        ),
+    ),
+    HelpTopic(
         "Privacy", "What stays where", Icons.Rounded.Shield, MaterialShapes.Pentagon,
         listOf(
-            "Everything is stored only on this device and encrypted with AES-256, using keys kept in the Android Keystore.",
+            "Everything is encrypted on this device with AES-256, using keys kept in the Android Keystore. It only leaves if you turn on sync, make a backup or share something.",
             "No account and no tracking. Neatly only goes online to fetch link previews, and you can switch that off.",
             "Block screenshots for the whole app in Settings › Privacy & security.",
         ),

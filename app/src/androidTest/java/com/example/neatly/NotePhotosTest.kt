@@ -314,7 +314,7 @@ class NotePhotosTest {
         ImageStore.file(app, bad).writeBytes("NTA2".toByteArray() + ByteArray(64))
         val a = note("A", bad); note("B", bad)
         val files = ImageStore.dir(app).list()!!.toSet()
-        assertEquals("Couldn't copy a photo, so 1 note couldn't be locked", doing { lockNotes(listOf(a)) })
+        assertEquals("1 note couldn't be locked, because a photo couldn't be copied", doing { lockNotes(listOf(a)) })
         assertEquals(a, repo.get(a.id))
         assertEquals(files, ImageStore.dir(app).list()!!.toSet())
     }

@@ -131,7 +131,7 @@ fun HistorySheet(vm: EditorViewModel, onRestore: (com.example.neatly.data.NoteVe
                                 Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    com.example.neatly.ui.components.relativeTime(v.savedAt).replaceFirstChar { it.uppercase() },
+                                    com.example.neatly.ui.components.relativeTime(v.savedAt).replaceFirstChar { it.uppercase() } + if (v.isConflict) "  ·  Written on ${v.writtenOn}" else "",
                                     style = MaterialTheme.typography.labelLarge,
                                     modifier = Modifier.weight(1f),
                                 )

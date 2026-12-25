@@ -90,8 +90,20 @@ class NotesRepository(private val context: Context, private val open: () -> Neat
     suspend fun emptyTrash() = notes.emptyTrash()
 
     /** Notes stay in the trash for [trashDays] days (Settings), then they're gone for good. */
-    suspend fun purgeOldTrash() =
-        notes.purgeTrashedBefore(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(trashDays))
+    suspend fun purgeOldTrash() {
+        // With sync on, that's left to it, because another device may keep them longer.
+        if (!FolderSync.isOn) notes.purgeTrashedBefore(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(trashDays))
+    }
+
+    /** Brings reminders, notifications and widgets into step with notes that sync changed or [removed]. */
+    suspend fun synced(changed: Set<String>, removed: List<Long>) {
+        changed.mapNotNull { notes.bySyncId(it) }.forEach {
+            syncReminder(it)
+            com.example.neatly.reminders.StickyNotes.refresh(context, it)
+        }
+        removed.forEach { reminders.cancel(it); com.example.neatly.reminders.StickyNotes.hide(context, it) }
+        if (changed.isNotEmpty() || removed.isNotEmpty()) com.example.neatly.widget.NeatlyWidgets.refresh(context)
+    }
 
     suspend fun saveLabel(label: Label): Long = labelDao.save(label)
 

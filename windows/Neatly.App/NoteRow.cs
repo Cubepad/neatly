@@ -6,7 +6,7 @@ using Neatly.Core;
 namespace NeatlyApp;
 
 /// <summary>How a note looks in the list.</summary>
-public sealed partial class NoteRow(Note note) : INotifyPropertyChanged
+public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> loadPhoto) : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
     public Note Note { get; } = note;
@@ -17,6 +17,33 @@ public sealed partial class NoteRow(Note note) : INotifyPropertyChanged
     public Visibility HasPreview { get; private set; }
     public Visibility Pinned { get; private set; }
     public Brush? Tint { get; private set; }
+    public Visibility HasPhoto => Note.Photos.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private ImageSource? _photo;
+    private string? _photoName;
+    /// <summary>The first photo. Only loaded for rows that are on screen, because nothing else asks.</summary>
+    public ImageSource? Photo
+    {
+        get
+        {
+            if (Note.Photos.FirstOrDefault() is var name && name != _photoName)
+            {
+                (_photoName, _photo) = (name, null);
+                if (name != null) _ = Load(name);
+            }
+            return _photo;
+        }
+    }
+
+    private async Task Load(string name)
+    {
+        if (await loadPhoto(name) is not { } photo || name != _photoName) return;
+        _photo = photo;
+        PropertyChanged?.Invoke(this, new(nameof(Photo)));
+    }
+
+    /// <summary>It's arrived, so look again.</summary>
+    public void ForgetPhoto() => _photoName = null;
 
     /// <summary>Screen readers read this out for the row.</summary>
     public override string ToString() => string.Join(", ", ((string[])[Title, Preview, Details]).Where(s => s.Length > 0));
@@ -28,7 +55,7 @@ public sealed partial class NoteRow(Note note) : INotifyPropertyChanged
         var body = Note.IsChecklist
             ? string.Join(", ", items.Where(i => !i.Checked && i.Text.Length > 0).Select(i => i.Text).Take(8))
             : RichText.Strip(Note.Content.Length > 300 ? Note.Content[..300] : Note.Content);
-        Title = Note.Title.Trim().Length > 0 ? Line(Note.Title) : body.Trim().Length > 0 ? Line(body.TrimStart().Split('\n')[0]) : Note.IsChecklist ? "New checklist" : "New note";
+        Title = Note.Title.Trim().Length > 0 ? Line(Note.Title) : body.Trim().Length > 0 ? Line(body.TrimStart().Split('\n')[0]) : Note.Photos.Count > 0 ? (Note.Photos.Count == 1 ? "Photo" : $"{Note.Photos.Count} photos") : Note.IsChecklist ? "New checklist" : "New note";
         Preview = Note.Title.Trim().Length > 0 || Note.IsChecklist ? Line(body) : Line(string.Join(' ', body.TrimStart().Split('\n').Skip(1)));
         List<string> details = [Note.IsTrashed && Note.TrashedAt is { } at ? "Deleted " + Times.Relative(at) : Times.Relative(Note.UpdatedAt)];
         if (Note.IsChecklist && items.Count(i => i.Text.Length > 0) is > 0 and var all) details.Add($"{items.Count(i => i.Checked && i.Text.Length > 0)} of {all} done");

@@ -19,6 +19,7 @@ public partial class App : Application
 #if DEBUG
         // Keep test notes away from real ones: --data <folder>
         if (cli is ["--data", var other, .. var rest]) (folder, cli) = (Path.GetFullPath(other), rest);
+        if (cli is ["--check", "sync", var log]) { await SyncCheck.Run(w => _window = w, log); return; }
         if (cli is ["--check", var file, var report]) { await WindowCheck.Run(w => _window = w, file, report); return; }
 #endif
         // Opening the app again shows the window that's already open.

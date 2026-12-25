@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -58,6 +59,7 @@ sealed interface Screen {
         val start: String? = null,
     ) : Screen
     data object Settings : Screen
+    data object Sync : Screen
     data object Labels : Screen
     data object About : Screen
     data object Search : Screen
@@ -244,6 +246,24 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeState())
 
     init {
+        viewModelScope.launch {
+            com.example.neatly.data.FolderSync.state.map { it.problem }.distinctUntilChanged().collect {
+                if (it != null && current != Screen.Sync) post("Sync has stopped. Settings › Sync says why.")
+            }
+        }
+        viewModelScope.launch {
+            val conflicts = com.example.neatly.data.FolderSync.conflicts
+            conflicts.collect { all ->
+                if (all.isEmpty()) return@collect
+                conflicts.update { it - all.toSet() }
+                val ids = all.map { it.first }.distinct()
+                val title = notes.value?.find { it.syncId == ids.singleOrNull() }?.takeIf { !it.isLocked }?.title?.trim().orEmpty()
+                post(
+                    if (ids.size > 1) "${ids.size} notes were also edited on another device. The other text is in each note's Version history."
+                    else "${if (title.isEmpty()) "A note" else "\"${title.take(40)}\""} was also edited on ${all.first().second}. The other text is in Version history."
+                )
+            }
+        }
         // Housekeeping waits until the notes are on screen and the app has settled.
         viewModelScope.launch(Dispatchers.IO) {
             com.example.neatly.data.UserTemplates.load(app)
@@ -469,15 +489,22 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
         clearSelection()
     }
 
+    /** With sync on, says what locking does to the note's other copies before doing it. */
+    val lockWarning = MutableStateFlow<(() -> Unit)?>(null)
+    fun beforeLocking(action: () -> Unit) {
+        if (com.example.neatly.data.FolderSync.isOn) lockWarning.value = { requireVault(action) } else requireVault(action)
+    }
+    fun photoProblem() = if (com.example.neatly.data.FolderSync.isOn) "hasn't arrived yet or couldn't be copied" else "couldn't be copied"
+
     /** Moves notes into the vault (encrypting them with the vault key). */
-    fun lockNotes(targets: List<Note> = selectedNotes()) = requireVault {
-        if (targets.isEmpty()) return@requireVault
+    fun lockNotes(targets: List<Note> = selectedNotes()) = beforeLocking {
+        if (targets.isEmpty()) return@beforeLocking
         viewModelScope.launch {
             val done = changeLock(targets, locked = true)
             clearSelection()
             _messages.emit(UiMessage(
                 if (done == targets.size) "${plural(done, "Note")} moved to Locked notes"
-                else "Couldn't copy a photo, so ${plural(targets.size - done, "1 note")} couldn't be locked"
+                else "${plural(targets.size - done, "1 note")} couldn't be locked, because a photo ${photoProblem()}"
             ))
         }
     }
@@ -799,6 +826,11 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     fun backupNow() = viewModelScope.launch {
         val r = com.example.neatly.data.AutoBackup.runNow(getApplication())
         _messages.emit(UiMessage(r.fold({ "Encrypted backup saved ($it notes)" }, { "Backup failed: ${it.message}" })))
+    }
+
+    /** Runs something to do with sync, which carries on if its screen is closed. */
+    fun runSync(work: suspend () -> Unit, done: (Throwable?) -> Unit) = viewModelScope.launch {
+        done(try { work(); null } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e })
     }
 
     fun post(text: String) { _messages.tryEmit(UiMessage(text)) }

@@ -1,5 +1,5 @@
-"""Checks the merge rules in sync.md. Random devices edit, tick, move, pin, label, lock, delete and
-undo one note, with wrong clocks and folder copies that arrive late, out of order or not at all.
+"""Checks the merge rules in sync.md. Random devices edit, tick, move, pin, label, delete and undo
+one note, with wrong clocks and folder copies that arrive late, out of order or not at all.
 Afterwards:
   - every device must show the same note
   - no text may be gone unless someone who could see it replaced or deleted it
@@ -31,10 +31,10 @@ def newest(a, b):
 
 
 class Content:
-    """Title, text and checklist: the parts a locked note hides."""
+    """Title, text and checklist."""
 
-    def __init__(self, parts, items, removed, seen, sealed=False):
-        self.parts, self.all_items, self.removed, self.seen, self.sealed = parts, items, removed, seen, sealed
+    def __init__(self, parts, items, removed, seen):
+        self.parts, self.all_items, self.removed, self.seen = parts, items, removed, seen
 
     @property
     def items(self):
@@ -74,11 +74,13 @@ def join_content(a, b):
             if not all(covers(other.seen, stamp) for stamp, _ in item.values()):  # else it was removed and cleared
                 items[i] = item
     removed = {i: seen for i, seen in removed.items() if i in items}
-    return Content(newest(a.parts, b.parts), items, removed, join_seen(a.seen, b.seen), a.sealed or b.sealed)
+    return Content(newest(a.parts, b.parts), items, removed, join_seen(a.seen, b.seen))
 
 
 class Note:
-    """meta: pin, colour, labels, photos, locked. contents: usually one, more while a locked one waits."""
+    """meta: pin, colour, labels, photos. contents: one, or none once a deletion is cleared.
+
+    Locked notes don't sync: locking is a deletion to everyone else, and unlocking undoes it."""
 
     def __init__(self, meta, contents, deleted):
         self.meta, self.contents, self.deleted = meta, contents, deleted
@@ -103,7 +105,7 @@ class Note:
 class Device:
     def __init__(self, name, clock_error, log):
         self.name, self.clock_error, self.log = name, clock_error, log
-        self.note, self.history, self.vault_open = None, set(), True
+        self.note, self.history = None, set()
 
     # ---- What a person does ----
 
@@ -112,15 +114,8 @@ class Device:
         return max([clock + self.clock_error] + [t + 1 for t in known]), self.name
 
     def readable(self):
-        """The content a person can see and edit now, or None."""
-        if not self.note or self.note.gone:
-            return None
-        if self.vault_open:
-            self.settle()
-            return self.note.contents[0]
-        # With a version still waiting, an edit would wrongly claim to include it.
-        waiting = len(self.note.contents) > 1 or self.note.contents[0].sealed or self.note.meta["locked"][1]
-        return None if waiting else self.note.contents[0]
+        """The content a person can see and edit, or None if the note is deleted."""
+        return None if not self.note or self.note.gone else self.note.contents[0]
 
     def write(self, clock, content, meta=None, parts=None, items=None, remove=()):
         s = self.stamp(clock)
@@ -130,7 +125,7 @@ class Device:
         new = None
         if content:
             new = Content(dict(content.parts), {i: dict(x) for i, x in content.all_items.items()},
-                          dict(content.removed), {**content.seen, self.name: s[0]}, content.sealed)
+                          dict(content.removed), {**content.seen, self.name: s[0]})
             before = content.shown()
             for k, v in (parts or {}).items():
                 new.parts[k] = (s, v)
@@ -151,11 +146,7 @@ class Device:
         s = self.stamp(clock)
         items = {f"i{n}": {"text": (s, t), "checked": (s, False), "pos": (s, n * 1000)} for n, t in enumerate(texts[1:])}
         parts = {"title": (s, texts[0]), "body": (s, (True, ""))}
-        self.note = Note({"locked": (s, False), "pinned": (s, False)}, [Content(parts, items, {}, {self.name: s[0]})], {})
-
-    def set_locked(self, clock, locked):
-        c = self.readable()
-        self.write(clock, c, meta={"locked": locked}).sealed = locked
+        self.note = Note({"pinned": (s, False)}, [Content(parts, items, {}, {self.name: s[0]})], {})
 
     def delete(self):
         for c in self.note.contents:
@@ -166,7 +157,7 @@ class Device:
         """Puts the note back with every part newly stamped, over whatever is left of it."""
         s = self.stamp(clock)
         old = self.note.contents[0] if self.note.contents else Content({}, {}, {}, {})
-        self.note.meta.update({"locked": (s, False), "pinned": (s, False)})
+        self.note.meta.update({"pinned": (s, False)})
         parts = {"title": (s, texts[0]), "body": (s, (False, texts[1]))}
         seen = {**self.note.everything(), self.name: s[0]}
         self.note.contents = [Content(parts, old.all_items, {i: seen for i in old.all_items}, seen)]
@@ -174,30 +165,6 @@ class Device:
             self.log.wrote(("part", k), s)
 
     # ---- Syncing ----
-
-    def settle(self):
-        """Joins the versions this device can read."""
-        kept, locked = [], self.note.meta.get("locked", (None, False))[1]
-        # Of two equal entries, the one that's locked or readable like the note comes first and stays.
-        for c in sorted(self.note.contents, key=lambda c: c.sealed != locked):
-            for n, k in enumerate(kept):
-                if within(c.seen, k.seen) and not within(k.seen, c.seen):
-                    break
-                if within(k.seen, c.seen):
-                    kept[n] = k if within(c.seen, k.seen) else c
-                    break
-                if self.vault_open or not (c.sealed or k.sealed):
-                    kept[n] = self.join_and_save(k, c)
-                    break
-            else:
-                kept.append(c)
-        again = len(kept) < len(self.note.contents) and len(kept) > 1
-        self.note.contents = kept
-        if again:
-            self.settle()
-        elif self.vault_open and kept and kept[0].sealed != locked:
-            c = kept[0]
-            self.note.contents = [Content(c.parts, c.all_items, c.removed, c.seen, locked)]
 
     def join_and_save(self, a, b):
         merged = join_content(a, b)
@@ -211,8 +178,10 @@ class Device:
             self.note = Note({}, [], {})
         mine, theirs = self.note, other
         deleted = join_seen(mine.deleted, theirs.deleted)
-        self.note = Note(newest(mine.meta, theirs.meta), mine.contents + theirs.contents, deleted)
-        self.settle()
+        contents = mine.contents or theirs.contents
+        if mine.contents and theirs.contents:
+            contents = [self.join_and_save(mine.contents[0], theirs.contents[0])]
+        self.note = Note(newest(mine.meta, theirs.meta), contents, deleted)
 
     def forget_removals(self, copies):
         """Clears what's been removed once every device's file includes the removal and every change to it."""
@@ -221,7 +190,7 @@ class Device:
                 self.log.forgotten += 1
                 self.note = Note({}, [], self.note.deleted)
             return
-        if len(self.note.contents) != 1 or any(not n or len(n.contents) != 1 for n in copies):
+        if any(not n or not n.contents for n in copies):
             return
         c = self.note.contents[0]
         done = [i for i, seen in c.removed.items() if i not in c.items and all(
@@ -229,7 +198,7 @@ class Device:
         if done:
             self.log.forgotten += len(done)
             self.note.contents = [Content(c.parts, {i: x for i, x in c.all_items.items() if i not in done},
-                                          {i: s for i, s in c.removed.items() if i not in done}, c.seen, c.sealed)]
+                                          {i: s for i, s in c.removed.items() if i not in done}, c.seen)]
 
 
 class Log:
@@ -247,12 +216,9 @@ class Log:
 def act(r, d, clock, log):
     """One random thing a person might do."""
     what = r.choice("title body add add retext retext tick tick tick move remove remove clear convert pin label label "
-                    "lock lock vault vault delete undo".split())
-    if what == "vault":
-        d.vault_open = not d.vault_open
-        return
+                    "delete undo".split())
     if d.note.gone:
-        if what == "undo" and len(d.note.contents) < 2:
+        if what == "undo":
             d.undo_delete(clock, [log.text(), log.text()])
         return
     if what in ("pin", "label"):
@@ -284,9 +250,7 @@ def act(r, d, clock, log):
             d.write(clock, c, items={i: change})
     elif what == "clear" and is_list:
         d.write(clock, c, remove=[i for i in some if c.items[i]["checked"][1]])
-    elif what == "lock" and len(d.note.contents) == 1:
-        d.set_locked(clock, not d.note.meta["locked"][1])
-    elif what == "delete" and len(d.note.contents) == 1 and r.random() < 0.4:
+    elif what == "delete" and r.random() < 0.4:
         d.delete()
 
 
@@ -315,9 +279,7 @@ def run(seed, log):
             if d.note:
                 d.forget_removals(others)
 
-    for d in devices:
-        d.vault_open = True
-    for _ in range(30):  # everyone online, with locked notes opened
+    for _ in range(30):  # everyone online
         before = [look(d) for d in devices]
         for d in r.sample(devices, len(devices)):
             for o in r.sample(devices, len(devices)):
@@ -359,7 +321,7 @@ def look(d):
     if not d.note or d.note.gone:
         return "deleted" if d.note else None
     meta = {k: v for k, (_, v) in d.note.meta.items()}
-    return meta, [(c.view(), c.sealed) for c in d.note.contents]
+    return meta, [c.view() for c in d.note.contents]
 
 
 def examples():
@@ -421,14 +383,6 @@ def examples():
     a.forget_removals([snapshot(b.note)])
     assert not a.note.contents
 
-    a, b = pair()  # locking on one device while the other edits, with locked notes closed there
-    a.set_locked(2000, True)
-    b.write(2001, b.readable(), items={"i0": {"text": "Oat milk"}})
-    b.vault_open = False
-    b.merge(snapshot(a.note))
-    assert b.readable() is None and len(b.note.contents) == 2
-    b.vault_open = True
-    assert "Oat milk" in b.readable().shown() and len(b.note.contents) == 1 and b.note.contents[0].sealed
     print("examples: ok")
 
 

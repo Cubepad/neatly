@@ -11,6 +11,7 @@ import com.example.neatly.data.ImageStore
 import com.example.neatly.data.NoteLocks
 import com.example.neatly.data.NotesRepository
 import com.example.neatly.data.OpenNote
+import com.example.neatly.data.withChanges
 import com.example.neatly.data.withLock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -318,6 +319,34 @@ class EditorViewModel(
         undoStack.indices.forEach { undoStack[it] = change(undoStack[it].copy(id = id)) }
         redoStack.indices.forEach { redoStack[it] = change(redoStack[it].copy(id = id)) }
         _note.value = change(_note.value.copy(id = id))
+    }
+
+    /** The note here, and as it was stored, when sync started. */
+    private var synced: Pair<Note, Note>? = null
+    /** Another device deleted the note. */
+    private val _gone = MutableStateFlow(false)
+    val gone = _gone.asStateFlow()
+
+    override suspend fun beforeSync() {
+        saveWaiting()
+        synced = if (openId == 0L) null else repository.get(openId)?.let { _note.value to it }
+    }
+
+    /** Undo steps are from before the change, so going back to one would undo it everywhere. They're dropped. */
+    override suspend fun afterSync(stored: Note?) {
+        val (base, before) = synced ?: return
+        val now = _note.value
+        if (stored == null) {
+            if (now === base) _gone.value = true // otherwise it's been typed in since, and is saved again
+            return
+        }
+        if (now.isLocked || stored.isLocked || stored == before) return
+        if (now.content != base.content && stored.content != base.content) repository.addVersion(stored)
+        if (!changedSinceOpen(base)) original = stored
+        _note.value = if (now === base) stored else now.withChanges(base, stored)
+        undoStack.clear(); redoStack.clear(); syncHistoryFlags()
+        lastHistoryPush = 0
+        _revision.value++
     }
 
     /** Locks or unlocks the note. False if a photo couldn't be copied; the note then stays as it was. */

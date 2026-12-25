@@ -123,7 +123,7 @@ fun AboutScreen(vm: NeatlyViewModel) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     InfoCard(Icons.Rounded.Lock, "Private by design",
-                        "Every note, photo and label is encrypted and lives only on this device. Locked notes need your fingerprint, face or screen lock. No account, no tracking; Neatly only goes online for link previews, which you can switch off.", first = true)
+                        "Every note, photo and label is encrypted, and stays on this device unless you turn on sync. Locked notes need your fingerprint, face or screen lock. No account, no tracking; Neatly only goes online for link previews, which you can switch off.", first = true)
                     InfoCard(Icons.Rounded.Gesture, "Tips",
                         "Swipe cards to archive or delete (change it in Settings). Long-press to select several. " +
                             "Drag photos in from other apps, or add the Neatly tile to Quick Settings to jot a note from anywhere.")

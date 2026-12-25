@@ -2,7 +2,7 @@
 
 The Android and Windows apps both follow these rules. If the code and this file disagree, one of them is a bug.
 
-Status: notes, checklists and labels are built in both apps but can't be turned on yet. Photos and locked notes are still a design. See "Built so far" at the end.
+Status: built in both apps. Notes, checklists, labels, reminders and photos sync. Locked notes don't, on purpose. See "Built so far" at the end.
 
 ## The idea
 
@@ -20,13 +20,11 @@ Devices share a folder, and something else (Syncthing, to begin with) copies it 
 <sync folder>/
   <deviceId>/
     key.json              the sync key, locked with the password
-    locked-keys.json      the keys for locked notes, locked with the password
     device.nsync          this device's name and settings
     notes/<syncId>.nsync
     labels/<syncId>.nsync
     deleted/<syncId>.nsync
     photos/<name>.nsync
-    locked-photos/<name>.nsync
 ```
 
 All ids are lowercase UUIDs. A photo's `<name>` is a lowercase UUID, optionally starting `sk-` (sketch) or `cam-` (camera). On Android it's the stored file's name without `.img`. Ignore any file or folder that doesn't match these names exactly. That covers Syncthing's own files, its `sync-conflict` copies and our `.tmp` files.
@@ -51,7 +49,7 @@ One random 256-bit sync key encrypts everything. It's made once, by the first de
 
 **Two different `keyId`s** mean sync was started twice. Stop syncing and ask which to keep. The other device then joins, and rewrites its files with the kept key.
 
-**Changing the password** rewrites only this device's `key.json` and `locked-keys.json`. The old password works until it's changed on every device, and the app must say so. It doesn't lock out someone who already has the key; that needs a new sync folder.
+**Changing the password** rewrites only this device's `key.json`. The old password works until it's changed on every device, and the app must say so. It doesn't lock out someone who already has the key; that needs a new sync folder.
 
 ## Encrypted files (`.nsync`)
 
@@ -67,7 +65,7 @@ The authenticated data is the first 25 bytes followed by the file's path in UTF-
 
 Photos hold image data (see Photos). Everything else is UTF-8 JSON. Skip JSON files over 8 MB and photos over 32 MB, and tell the person. Replace unpaired surrogates in text with U+FFFD before writing.
 
-**What the folder still reveals:** how many notes, labels, photos, deletions and devices there are, file sizes, when files change, and which photos are in locked notes. Syncthing's own file versioning, if turned on, keeps old copies of files, including deleted ones.
+**What the folder still reveals:** how many notes, labels, photos, deletions and devices there are, file sizes and when files change. Syncthing's own file versioning, if turned on, keeps old copies of files, including deleted ones.
 
 ## What's in a file
 
@@ -97,7 +95,8 @@ A **note**:
 
 | Has its own stamp | Notes |
 | --- | --- |
-| `color`, `archived`, `locked`, `showLinkPreviews` | |
+| `color`, `archived`, `showLinkPreviews` | |
+| `locked` | Always `false`. See Locked notes |
 | `pinned` with `pinOrder` | One part, `pinned` |
 | `reminder` | Time and repeat together |
 | `trash` | `null`, or `{"at": time, "seen": …}` with the contents' `seen` when it was put in the trash |
@@ -164,11 +163,11 @@ What's been removed stays in the encrypted files, hidden, until every device kno
 - **A removed item:** delete it and its `removed` entry once every device's file for the note covers both the entry and all the item's stamps.
 - **A deleted note or label:** once every device's file shows it as deleted, with a `deleted` that covers everything in this device's copy, replace the file with a record in `deleted/`. Keep those records for good.
 
-Don't clear anything if a device's file is missing or won't open, or an item if the note has more than one entry in `contents`. A record in `deleted/` counts as a file that shows the note as deleted.
+Don't clear anything if a device's file is missing or won't open. A record in `deleted/` counts as a file that shows the note as deleted.
 
 A device that's gone for good stops anything being cleared, so suggest removing one that hasn't synced for 60 days.
 
-`simulate.py` runs these rules over random changes, stale files and wrong clocks. Run it after any change to this section or to Locked notes.
+`simulate.py` runs these rules over random changes, stale files and wrong clocks. Run it after any change to this section.
 
 ## Photos
 
@@ -177,51 +176,27 @@ Photos are the easy part: each has its own random name and its picture never cha
 - Before saving a photo, both apps shrink it to 2,048 pixels on its longest side and save it again as JPEG (quality 88), or PNG for sketches and pictures with transparency. This also removes the location and camera details.
 - The device that adds a photo writes it to `photos/`. The others copy it into their own storage, not into their own subfolder, so the folder holds each photo once.
 - **If no subfolder has a photo that a note lists,** any device that has it writes it. This is what repairs a lost subfolder.
-- Write a photo before the note that lists it. The files can still arrive in either order, so show "Photo hasn't arrived yet" until it does.
+- Copy photos last, after notes have been merged and written, so a slow photo never holds up text. Show "This photo hasn't arrived yet" until it does.
 - Only accept JPEG or PNG, checked by the first bytes, and no more than 4,096 pixels on a side. Check the size before decoding.
-- Delete this device's copies 30 days after no note lists the photo. Deleted notes don't count.
-- **Each photo belongs to one note.** Duplicating or combining notes copies the photos under new names.
+- Delete this device's copy in the folder 30 days after the last note stopped listing the photo. A device that hasn't synced yet could still bring it back. If no note's file mentions the photo at all, delete the copy straight away: its note was deleted, and every device knows.
+- Before deleting a photo from the app's own storage, check every note, because notes made by older versions can share one.
+- Duplicating or combining notes copies the photos under new names, so new notes never share one.
 
 ## Locked notes
 
-Locked notes sync, and stay locked on every device: opening one on Windows needs Windows Hello, just as Android needs a fingerprint, face or PIN.
+Locked notes don't sync. They stay on the device where they were locked, and nothing about them is written to the folder.
 
-**Keys.** Locked notes have their own key, separate from the sync key. Android already has one. `locked-keys.json` holds a list of them, each with its own `id` and otherwise like `key.json`, with the authenticated data `neatly-locked-key|1|<id>|<rounds>`.
+- **Locking a note that has synced deletes it for good, as far as the other devices are concerned.** It leaves them the next time they sync, with its Version history and photos. Say so before locking.
+- **While it's locked, ignore anything that arrives for it.** If someone changed the note elsewhere before hearing about the lock, that device keeps its copy, as with any deletion.
+- **Unlocking undoes the deletion.** Every part is stamped again and the note comes back everywhere. If another device kept a copy, the two merge, and text that can't be merged goes to Version history.
+- **Don't lock a note while one of its photos is still on its way.** It would be deleted elsewhere before it got here.
+- Turning sync on skips locked notes. If a backup restored on another device has the same note unlocked, it's a separate copy there until the lock is removed here.
 
-- A device publishes its key when sync is turned on, after asking for a fingerprint or Windows Hello. If the folder already has one, a device without a key uses that instead of making one.
-- Entering the sync password also opens these keys. Keep them behind the fingerprint or Windows Hello, never with the sync key.
-- Two devices may each have had a key already. That's fine: every locked note says which key it uses, and devices keep them all. Ask for the sync password again if a new one appears later.
-- Copy entries for the other devices' keys into this device's file.
-
-**In the file.** A locked note's `contents` entry has `seen` and `sealed`, and nothing else:
-
-```json
-{"seen": {"0": 1796083200000}, "sealed": {"key": "<locked key id>", "iv": "<base64>", "data": "<base64>"}}
-```
-
-`data` is everything else the entry would hold, sealed with AES-256-GCM. The authenticated data is `neatly-locked-note|1|<syncId>|<key id>`. Colour, labels, reminders and the rest stay outside it, under the sync key only, as they are in the app today.
-
-**Locking or unlocking** is a change to `locked` and to the contents, so the new entry's `seen` covers the old one and replaces it everywhere. When a device receives a lock, it deletes the note's ordinary Version history. Text saved because it couldn't be merged is kept, hidden, and sealed the next time locked notes are opened.
-
-**Merging without the key.** A device can't merge what it can't read, so it waits:
-
-1. Put all the entries from both versions into `contents`.
-2. Drop any entry whose `seen` is covered by another's. If two are equal, keep the sealed one if the note is locked, or the readable one if it isn't.
-3. Merge the readable ones. If locked notes are open, that's all of them. Then seal the result if the note is locked, or store it readable if it isn't.
-
-Any that remain wait until locked notes are next opened. Everything else about the note merges as normal.
-
-- **While entries are waiting, the note's text can't be edited or deleted for good** without opening locked notes first. An edit would wrongly claim to include the waiting ones. Emptying the trash skips these notes.
-- If `locked` is true, hide every entry, including any that arrived readable. Seal those when locked notes are next opened.
-- Text that couldn't be merged goes into Version history sealed with the locked key.
-
-**Locked photos** go in `locked-photos/` instead. The file holds the key id (16 bytes), IV (12 bytes), then the sealed image and tag, with the authenticated data `neatly-locked-photo|1|<name>|<key id>`. The device that locks a note writes these. Once one exists, the others replace their readable copy with it, which doesn't need the key, and delete any copy in their `photos/`. Unlocking does the reverse.
-
-**A device without Windows Hello or a screen lock** can't open locked notes. It shows them as locked and still passes them on.
+`locked` and the list in `contents` are left from a design where locked notes synced. Always write `false` and one entry. Treat anything else, or an entry with `sealed`, like a higher `format`.
 
 ## Special cases
 
-**Notes open in the editor.** If there are unsaved changes, hold the incoming version and merge when the editor closes. If not, show the new version.
+**Notes open in the editor.** Save what's been typed first, then merge and show the result. If there's still something unsaved, hold the incoming version until the next sync.
 
 **Blank notes** aren't written until they have something in them. A note with only photos isn't blank, even on a device that can't show them.
 
@@ -250,7 +225,7 @@ Any that remain wait until locked notes are next opened. Everything else about t
 - If the sync folder, or this device's subfolder, is missing or empty when it shouldn't be, stop and ask. Don't delete anything and don't start again.
 - If `writes` in this device's own `device.nsync` is higher than this device remembers, a copy of the app is using the same id. Take a new `deviceId`.
 
-**When to sync:** when the app opens, 5 seconds after the last change, and in the background. Android allows that about every 15 minutes. Windows can watch the folder.
+**When to sync:** when the app opens, 5 seconds after the last change, and in the background. Android allows that about every 15 minutes. Windows can watch the folder, and also syncs every 5 minutes and as it closes. While Android's app is on screen, it looks every 20 seconds.
 
 **Removing a device** is the one time a device touches another's subfolder. The person asks for it, and this device merges everything there first, copies any photos only that subfolder has into its own, then deletes it.
 
@@ -261,31 +236,32 @@ Any that remain wait until locked notes are next opened. Everything else about t
 - Something deleted for good stays in the encrypted files until every device has synced the deletion.
 - If two devices add lists at the same spot while apart, the items can end up mixed together, and a sub-item can end up under a different item.
 - A clock set far ahead wins until the others catch up. No text is lost, because the other text is saved.
-- Locking a note can't take back copies that were already readable elsewhere, such as in a backup or Syncthing's file versioning.
-- The sync password opens locked notes too, for anyone who has it and the folder.
+- Locking a note removes it from the other devices only when they next sync. It can't take back copies in a backup or in Syncthing's file versioning.
+- A locked note is only on one device, so losing that device loses the note.
 - Someone who can write to the folder can't read or forge notes, but can delete files or put old ones back. Neither changes notes a device already has.
 
 ## What each app must store
 
 | Where | What |
 | --- | --- |
-| Notes, labels | `syncId`, all stamps, `seen`, `removed`, `deleted`, waiting entries, unknown fields, and labels and photos not received yet |
+| Notes, labels | `syncId`, all stamps, `seen`, `removed`, `deleted`, unknown fields, and labels and photos not received yet |
 | Deleted notes and labels | Everything above until they're cleared, then `syncId`, `kind`, `deletedAt`, `deleted` |
-| Version history | Whether it was saved because it couldn't be merged, and its sealed form if the note is locked |
-| Sync state | `deviceId`, the protected sync key, the locked keys, `writes`, the last version written of each item, and each file's last size and time |
+| Version history | Whether it was saved because it couldn't be merged, and which device wrote it |
+| Photos | When each of this device's copies in the folder was last listed by a note |
+| Sync state | `deviceId`, the protected sync key, `writes`, the last version written of each item, and each file's last size and time |
 
-Before sync is first turned on there's no `deviceId`. At that point, stamp every part of every note, label and deletion with its `changedAt` and this device. Locked notes need opening once to do this.
+Before sync is first turned on there's no `deviceId`. At that point, stamp every part of every note, label and deletion with its `changedAt` and this device.
 
 ## Built so far
 
-Both apps have the engine for notes, checklists and labels: `windows/Neatly.Core/Sync/` and `app/.../sync/`. Nothing in either app turns it on yet.
+Everything here is built in both apps: `windows/Neatly.Core/Sync/` and `app/.../sync/` are the engine. `SyncRunner.cs` and `FolderSync.kt` decide when it runs, and `SyncPage.xaml` and `SyncScreen.kt` turn it on.
 
 - `fixtures/sync-merges.json` holds merges and edits that both apps must answer identically. `fixtures/sync-windows/` and `fixtures/sync-android/` are folders each app wrote and both must open.
 - Both apps' tests also run the random histories from `simulate.py` on the real code, and whole simulated devices with late files, failed writes and restarts.
+- `Neatly.exe --check sync report.txt` runs the Windows app's window against a second pretend device.
 
-Still to do:
+Not done:
 
-- **Setup screens** in both apps, and what runs a sync: after a change, when the app opens, in the background. After a sync, the app must refresh the screen, reminders, widgets and pinned notifications for `changedNotes`. With sync on, only the engine may empty old trash.
-- **Android:** run syncs inside `NoteLocks`, and hold notes that are open in an editor (`isHeld`). A note opened while a sync is saving must be read again. Reach a folder the person picks, which needs a `SyncFolder` for Android's document storage.
-- **Photos:** notes already carry their photos' names, so a note with only a photo isn't mistaken for a blank one. The photos themselves don't sync, and nothing says so on screen. When sync is turned on, notes that still share a photo from older versions need their own copies.
-- **Locked notes:** both apps leave them alone for now. A locked note on Android isn't sent, and if it synced before being locked, the readable copy stays on the other devices. That has to be solved, or explained, before people can turn sync on. `Vault` must publish its key and hold more than one, and locks from other devices must go through `NoteLocks`.
+- Windows keeps reminders but doesn't show them, and has no locked notes.
+- "After a day, tell the person" about a file that won't open appears on the Sync screen only.
+- It's been tried between an Android emulator and Windows by copying the folder by hand. It hasn't been tried with Syncthing itself, or on a real phone.

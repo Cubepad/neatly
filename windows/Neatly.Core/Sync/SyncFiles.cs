@@ -120,6 +120,7 @@ public interface ISyncFolder
     byte[]? Read(string path, int max);
     /// <summary>Replaces the file whole, or leaves it alone.</summary>
     void Write(string path, byte[] data);
+    /// <summary>Deletes a file, or a folder and everything in it.</summary>
     void Delete(string path);
 }
 
@@ -156,6 +157,7 @@ public sealed class DiskFolder(string root) : ISyncFolder
 
     public void Delete(string path)
     {
+        if (Directory.Exists(At(path))) { Directory.Delete(At(path), recursive: true); return; }
         try { File.Delete(At(path)); } catch (DirectoryNotFoundException) { }
     }
 }

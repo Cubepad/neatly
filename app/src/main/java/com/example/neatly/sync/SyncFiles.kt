@@ -115,6 +115,7 @@ interface SyncFolder {
     fun read(path: String, max: Int): ByteArray?
     /** Replaces the file whole, or leaves it alone. */
     fun write(path: String, data: ByteArray)
+    /** Deletes a file, or a folder and everything in it. */
     fun delete(path: String)
 }
 
@@ -138,5 +139,8 @@ class DiskFolder(private val root: File) : SyncFolder {
         Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
 
-    override fun delete(path: String) { Files.deleteIfExists(File(root, path).toPath()) }
+    override fun delete(path: String) {
+        val file = File(root, path)
+        if (file.isDirectory) { if (!file.deleteRecursively()) throw IOException("Couldn't delete a folder") } else Files.deleteIfExists(file.toPath())
+    }
 }

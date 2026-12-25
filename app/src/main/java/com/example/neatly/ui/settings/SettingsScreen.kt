@@ -448,6 +448,15 @@ fun SettingsScreen(vm: NeatlyViewModel) {
 
             }
             if (cat == null || cat == "Your data") {
+            item { GroupTitle("Sync") }
+            item {
+                val sync by com.example.neatly.data.FolderSync.state.collectAsStateWithLifecycle()
+                Group(0, 1) {
+                    ActionRow(if (sync.problem != null) Icons.Rounded.SyncProblem else Icons.Rounded.Sync, "Sync with your other devices", sync.summary()) {
+                        haptics.click(); vm.navigate(com.example.neatly.ui.Screen.Sync)
+                    }
+                }
+            }
             item { GroupTitle("Your data") }
             item {
                 Group(0, 3) {
@@ -537,7 +546,7 @@ fun SettingsScreen(vm: NeatlyViewModel) {
             }
             item {
                 Text(
-                    "Everything stays on this device. ${counts.notes} ${if (counts.notes == 1) "note" else "notes"}, ${counts.archive} archived, ${counts.trash} in trash.",
+                    (if (com.example.neatly.data.FolderSync.isOn) "" else "Everything stays on this device. ") + "${counts.notes} ${if (counts.notes == 1) "note" else "notes"}, ${counts.archive} archived, ${counts.trash} in trash.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -731,7 +740,7 @@ private fun SettingsCategories(
 }
 
 @Composable
-private fun GroupTitle(text: String) {
+internal fun GroupTitle(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
@@ -742,7 +751,7 @@ private fun GroupTitle(text: String) {
 
 /** Expressive grouped list: big outer corners, tight inner corners. */
 @Composable
-private fun Group(position: Int, count: Int, content: @Composable () -> Unit) {
+internal fun Group(position: Int, count: Int, content: @Composable () -> Unit) {
     val big = 28.dp
     val small = 6.dp
     val shape = RoundedCornerShape(
@@ -780,7 +789,7 @@ private fun SwitchRow(icon: ImageVector, title: String, subtitle: String, checke
 }
 
 @Composable
-private fun ActionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+internal fun ActionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -873,7 +882,7 @@ private fun RestorePasswordDialog(onRestore: (String) -> Unit, onDismiss: () -> 
 }
 
 @Composable
-private fun PasswordField(
+internal fun PasswordField(
     value: String,
     onValue: (String) -> Unit,
     label: String,

@@ -33,6 +33,7 @@ public sealed partial class MainWindow
         _opened = NoteStore.Snapshot(note);
         Empty.Visibility = Visibility.Collapsed;
         Page.Visibility = NoteBar.Visibility = Visibility.Visible;
+        BuildPhotos();
         TitleBox.Text = note.Title;
         TitleBox.IsReadOnly = note.IsTrashed;
         var text = !note.IsChecklist;
@@ -46,6 +47,74 @@ public sealed partial class MainWindow
         ShowState();
         Refresh(); // An empty note we just left is gone.
         if (NoteList.SelectedItem != null) NoteList.ScrollIntoView(NoteList.SelectedItem);
+    }
+
+    /// <summary>
+    /// Lets sync change the notes, then shows what changed. If the open note is one of them, the cursor stays
+    /// where it was as nearly as it can. Its undo steps go, because they'd undo the other device's change.
+    /// </summary>
+    internal void WhileMerging(Func<Neatly.Core.Sync.SyncReport> merge)
+    {
+        var note = _note;
+        var untouched = note != null && _opened!.SameTextAs(NoteStore.Snapshot(note));
+        var report = merge();
+        if (report.LabelsChanged)
+        {
+            if (_section == Section.Label && Store.LabelById(_label!) == null) (_section, _label) = (Section.Notes, null);
+            BuildNav();
+        }
+        SayConflicts(report);
+        if (report.ChangedNotes.Count == 0 && !report.LabelsChanged) return;
+        if (note != null && report.ChangedNotes.Contains(note.Id))
+        {
+            if (!Store.Notes.Contains(note)) { Shut(); Say("That note was deleted on another device"); }
+            else ShowAgain(note, untouched);
+        }
+        Refresh();
+    }
+
+    private void SayConflicts(Neatly.Core.Sync.SyncReport report)
+    {
+        var also = report.Conflicts.DistinctBy(c => c.NoteId).ToList();
+        if (also.Count == 1) Say($"{(also[0].NoteId == _note?.Id ? "This note" : "A note")} was also edited on {also[0].Device}. The other text is in Version history.",
+            undo: also[0].NoteId == _note?.Id || Store.Notes.FirstOrDefault(n => n.Id == also[0].NoteId) is not { } other ? null : () => Reveal(other), button: "Open");
+        else if (also.Count > 1) Say($"{also.Count} notes were also edited on another device. The other text is in each note's Version history.");
+    }
+
+    /// <summary>Goes to a note, wherever it is.</summary>
+    private void Reveal(Note note)
+    {
+        if (!Store.Notes.Contains(note) || !Leave()) return;
+        Go(note.IsTrashed ? Section.Trash : note.IsArchived ? Section.Archive : Section.Notes);
+        BuildNav();
+        Open(note);
+    }
+
+    private void ShowAgain(Note note, bool untouched)
+    {
+        if (untouched) _opened = NoteStore.Snapshot(note);
+        _loading = true;
+        BuildPhotos();
+        if (TitleBox.Text != note.Title && LineEndings.Normalize(TitleBox.Text) != LineEndings.Normalize(note.Title))
+        {
+            var at = TitleBox.SelectionStart;
+            TitleBox.Text = note.Title;
+            TitleBox.SelectionStart = Math.Min(at, TitleBox.Text.Length);
+        }
+        TitleBox.IsReadOnly = note.IsTrashed;
+        var text = !note.IsChecklist;
+        Editor.Visibility = text ? Visibility.Visible : Visibility.Collapsed;
+        ToolRow.Visibility = text && !note.IsTrashed ? Visibility.Visible : Visibility.Collapsed;
+        ChecklistScroll.Visibility = text ? Visibility.Collapsed : Visibility.Visible;
+        if (text) { if (Editor.Text != note.Content || Editor.Box.IsReadOnly != note.IsTrashed) Editor.Load(note.Content, note.IsTrashed, Editor.Value.Start); }
+        else
+        {
+            // The items have been replaced, so the rows have to be too.
+            var focused = Checklist.Children.OfType<Grid>().FirstOrDefault(r => r.Children.Contains(FocusManager.GetFocusedElement(Root.XamlRoot) as UIElement))?.Tag as string;
+            BuildChecklist(note, focused);
+        }
+        _loading = false;
+        ShowState();
     }
 
     /// <summary>Saves the open note and lets go of it. False if it couldn't be saved, in which case it stays open.</summary>
@@ -64,6 +133,7 @@ public sealed partial class MainWindow
         if (_note != null && Store.Notes.Contains(_note) && !Leave()) return;
         (_note, _opened) = (null, null);
         Page.Visibility = NoteBar.Visibility = ToolRow.Visibility = Visibility.Collapsed;
+        BuildPhotos();
         Empty.Visibility = Visibility.Visible;
         Tint();
     }
@@ -92,7 +162,7 @@ public sealed partial class MainWindow
             if (b is AppBarButton a) a.Label = name; else if (b is AppBarToggleButton t) t.Label = name;
             ToolTipService.SetToolTip((DependencyObject)b, name);
         }
-        foreach (var e in (UIElement[])[PinButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton]) Show(e, !n.IsTrashed);
+        foreach (var e in (UIElement[])[PinButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton]) Show(e, !n.IsTrashed);
         Show(RestoreButton, n.IsTrashed);
         Actions.OverflowButtonVisibility = n.IsTrashed ? CommandBarOverflowButtonVisibility.Collapsed : CommandBarOverflowButtonVisibility.Auto;
         PinButton.IsChecked = n.IsPinned;
@@ -171,7 +241,7 @@ public sealed partial class MainWindow
         var versions = Store.Versions(note);
         if (versions.Count == 0) { Say("No earlier versions yet. One is kept each time you edit and leave a note."); return; }
         var list = new ListView { Width = 180, Height = 320 };
-        foreach (var v in versions) list.Items.Add(new ListViewItem { Content = Times.Relative(v.SavedAt), Tag = v });
+        foreach (var v in versions) list.Items.Add(new ListViewItem { Content = new TextBlock { Text = Times.Relative(v.SavedAt) + (v.IsConflict ? $"\nWritten on {v.From}" : ""), TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 6) }, Tag = v });
         AutomationProperties.SetName(list, "Versions");
         var title = new TextBlock { Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextWrapping = TextWrapping.Wrap };
         var body = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
@@ -329,7 +399,7 @@ public sealed partial class MainWindow
                     Changed(); BuildChecklist(note, items[index > 0 ? index - 1 : 1].Id);
                 }
             };
-            var row = new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) } } };
+            var row = new Grid { Tag = item.Id, ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) } } };
             Grid.SetColumn(box, 1);
             row.Children.Add(check); row.Children.Add(box);
             Checklist.Children.Add(row);
