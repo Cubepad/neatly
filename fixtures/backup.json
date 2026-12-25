@@ -1,0 +1,65 @@
+{
+  "app": "neatly",
+  "version": 1,
+  "exportedAt": 1796083200000,
+  "futureTopLevel": {"keep": [1, 2.50, null]},
+  "labels": [{"id": 1, "name": "Travel"}, {"id": 2, "name": "Work"}],
+  "notes": [
+    {
+      "title": "Weekend in Lisbon ✈️",
+      "content": "# Plan\nFly out **Friday evening**, back *Sunday night*. Book the ==window seat==.\n\n## To see\n- Belém Tower\n- The ***best*** pastéis de nata\n- Tram 28, ~~taxi~~\n\n> Pack light!\n\n1. Passport\n2. Charger\n\nSee [[Packing]] and visitlisboa.com. Code: `LX-2048`, __don't lose it__.",
+      "isChecklist": false,
+      "items": [],
+      "color": "default",
+      "labels": "1",
+      "pinned": true,
+      "pinOrder": 3,
+      "archived": false,
+      "trashed": false,
+      "trashedAt": null,
+      "reminderAt": 1796400000000,
+      "repeat": "none",
+      "createdAt": 1795996800000,
+      "updatedAt": 1796083200000,
+      "futureField": {"from": "a newer version", "n": 12345678901234567890}
+    },
+    {
+      "title": "Packing",
+      "content": "",
+      "isChecklist": true,
+      "items": [
+        {"id": "a1", "text": "Clothes", "checked": false, "due": 1796342400000},
+        {"id": "a2", "text": "Rain jacket", "checked": true, "indent": 1},
+        {"id": "a3", "text": "Passport", "checked": false, "futureItemField": "keep me"}
+      ],
+      "color": "default",
+      "labels": "1",
+      "pinned": false,
+      "pinOrder": 0,
+      "archived": false,
+      "trashed": false,
+      "trashedAt": null,
+      "reminderAt": null,
+      "repeat": "none",
+      "createdAt": 1795996900000,
+      "updatedAt": 1796083300000
+    },
+    {
+      "title": "Pasted from elsewhere",
+      "content": "Windows line\r\nendings and\ttabs\r\n\r\nand 😀 emoji, 日本語, a/b \\ \"quotes\"\nlast line",
+      "isChecklist": false,
+      "items": [],
+      "color": "default",
+      "labels": "",
+      "pinned": false,
+      "pinOrder": 0,
+      "archived": true,
+      "trashed": false,
+      "trashedAt": null,
+      "reminderAt": null,
+      "repeat": "weekly",
+      "createdAt": 1795997000000,
+      "updatedAt": 1796083400000
+    }
+  ]
+}

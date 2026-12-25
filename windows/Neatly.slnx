@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Neatly.App/Neatly.App.csproj" />
+  <Project Path="Neatly.Core.Tests/Neatly.Core.Tests.csproj" />
+  <Project Path="Neatly.Core/Neatly.Core.csproj" />
+</Solution>
