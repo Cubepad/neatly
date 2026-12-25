@@ -1,6 +1,6 @@
 # Neatly for Windows
 
-A WinUI 3 app for writing, finding and organising notes. It keeps its own encrypted notes and can restore backups from the Android app. The two don't sync yet.
+A WinUI 3 app for writing, finding and organising notes. It keeps its own encrypted notes and can restore backups from the Android app. The two don't sync yet: the engine is built (`Neatly.Core/Sync`, rules in [`spec/sync.md`](../spec/sync.md)), but there's no way to turn it on.
 
 ```
 dotnet run --project Neatly.App

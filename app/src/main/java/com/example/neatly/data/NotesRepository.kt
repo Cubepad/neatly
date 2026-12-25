@@ -30,7 +30,7 @@ class NotesRepository(private val context: Context, private val open: () -> Neat
     suspend fun addVersion(before: Note) {
         if (before.isLocked || before.id == 0L || before.isBlank) return
         versions.insert(NoteVersion(noteId = before.id, title = before.title, content = before.content, items = before.items, isChecklist = before.isChecklist))
-        versions.trim(before.id, 25)
+        versions.trim(before.id, MAX_VERSIONS)
     }
 
     suspend fun clearHistory(noteIds: List<Long>) = versions.deleteFor(noteIds)
@@ -257,6 +257,7 @@ class NotesRepository(private val context: Context, private val open: () -> Neat
     }
 
     companion object {
+        const val MAX_VERSIONS = 25
         @Volatile var trashDays = 30L
     }
 }

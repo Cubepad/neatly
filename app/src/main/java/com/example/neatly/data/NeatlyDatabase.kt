@@ -62,6 +62,17 @@ interface NoteDao : DeletionQueries {
     @Transaction
     suspend fun purgeTrashedBefore(before: Long) = deleteForever(trashedIds(before))
 
+    // ---- For sync -------------------------------------------------------------------------
+
+    @Query("SELECT syncId, changedAt, isLocked AS locked FROM notes")
+    suspend fun storedNotes(): List<com.example.neatly.sync.StoredNote>
+
+    @Query("SELECT * FROM notes WHERE syncId = :syncId")
+    suspend fun bySyncId(syncId: String): Note?
+
+    @Query("SELECT syncId FROM notes WHERE syncId <> :syncId AND isLocked = 0 AND createdAt = (SELECT createdAt FROM notes WHERE syncId = :syncId)")
+    suspend fun madeWith(syncId: String): List<String>
+
     // ---- Building blocks for the above ----------------------------------------------------
 
     private suspend fun insertOrUpdate(note: Note): Long {
@@ -148,13 +159,14 @@ interface LabelDao : DeletionQueries {
     suspend fun recordDeleted(id: Long, now: Long)
 }
 
-@Database(entities = [Note::class, Label::class, LinkPreview::class, NoteVersion::class, Deletion::class], version = 7, exportSchema = false)
+@Database(entities = [Note::class, Label::class, LinkPreview::class, NoteVersion::class, Deletion::class, SyncRecord::class], version = 8, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class NeatlyDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
     abstract fun labelDao(): LabelDao
     abstract fun linkPreviewDao(): LinkPreviewDao
     abstract fun versionDao(): NoteVersionDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
         /** v2: image attachments and repeating reminders. */
@@ -212,6 +224,15 @@ abstract class NeatlyDatabase : RoomDatabase() {
                     db.execSQL("UPDATE $table SET syncId = ${SyncId.SQL}, changedAt = $changed")
                     db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_${table}_syncId` ON `$table` (`syncId`)")
                 }
+            }
+        }
+
+        /** v8: what the sync engine remembers, and which versions were saved because they couldn't be merged. */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `sync_records` (`kind` TEXT NOT NULL, `id` TEXT NOT NULL, `data` TEXT NOT NULL, PRIMARY KEY(`kind`, `id`))")
+                db.execSQL("ALTER TABLE note_versions ADD COLUMN isConflict INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE note_versions ADD COLUMN writtenOn TEXT NOT NULL DEFAULT ''")
             }
         }
 
@@ -291,7 +312,7 @@ abstract class NeatlyDatabase : RoomDatabase() {
         internal fun room(context: Context, key: String, name: String = NAME): NeatlyDatabase =
             Room.databaseBuilder(context.applicationContext, NeatlyDatabase::class.java, name)
                 .openHelperFactory(net.zetetic.database.sqlcipher.SupportOpenHelperFactory(key.toByteArray(Charsets.US_ASCII)))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build()
 
         /**

@@ -23,7 +23,7 @@ public sealed class StoreException(string message, Exception? inner = null) : Ex
 ///
 /// Use from one thread. The file is held open exclusively, so a second copy of the app can't open it.
 /// </summary>
-public sealed class NoteStore : IDisposable
+public sealed partial class NoteStore : IDisposable
 {
     public const int TrashDays = 30, MaxVersions = 25;
     private const int IvLength = 12, TagLength = 16;
@@ -33,7 +33,7 @@ public sealed class NoteStore : IDisposable
     private readonly byte[] _key;
     private readonly Dictionary<string, Note> _notes = [];
     private readonly Dictionary<string, Label> _labels = [];
-    private readonly Dictionary<string, long> _deleted = [];
+    private readonly Dictionary<string, (string Kind, long At)> _deleted = [];
     private readonly HashSet<string> _stored = [];
     private readonly List<(Note Note, bool First)> _saving = [];
     private SqliteTransaction? _transaction;
@@ -120,7 +120,7 @@ public sealed class NoteStore : IDisposable
 
     private void Load()
     {
-        using var all = Command("SELECT kind, id, data FROM items WHERE kind<>'check'");
+        using var all = Command("SELECT kind, id, data FROM items WHERE kind IN ('note', 'label', 'deleted')");
         using var r = all.ExecuteReader();
         while (r.Read())
         {
@@ -132,7 +132,7 @@ public sealed class NoteStore : IDisposable
             {
                 case NoteKind: _notes[id] = new(json); _stored.Add(id); break;
                 case LabelKind: _labels[id] = new(json); break;
-                case DeletedKind: _deleted[id] = Note.Long(json, "deletedAt") ?? 0; break;
+                case DeletedKind: _deleted[id] = (Note.Str(json, "kind"), Note.Long(json, "deletedAt") ?? 0); break;
             }
         }
     }
@@ -216,7 +216,7 @@ public sealed class NoteStore : IDisposable
         json["syncId"] = SyncId.New();
         json["title"] = string.IsNullOrWhiteSpace(note.Title) ? "" : note.Title + " (copy)";
         json["pinned"] = false; json["reminderAt"] = null; json["createdAt"] = now; json["updatedAt"] = now;
-        json.Remove("images"); json.Remove("changedAt");
+        json.Remove("images"); json.Remove("photos"); json.Remove("changedAt"); // Each photo belongs to one note.
         var copy = new Note(json) { Dirty = true };
         _notes[copy.Id] = copy;
         Save(copy);
@@ -241,12 +241,13 @@ public sealed class NoteStore : IDisposable
 
     public void EmptyTrash() => DeleteForever(_notes.Values.Where(n => n.IsTrashed));
 
-    /// <summary>Deletes notes that have been in the trash for <see cref="TrashDays"/> days.</summary>
-    public void PurgeTrash()
+    /// <summary>Deletes notes that have been in the trash for <paramref name="days"/> days. Returns their ids.</summary>
+    public IReadOnlyList<string> PurgeTrash(int days = TrashDays)
     {
-        var before = Now - (long)TimeSpan.FromDays(TrashDays).TotalMilliseconds;
+        var before = Now - (long)TimeSpan.FromDays(days).TotalMilliseconds;
         var old = _notes.Values.Where(n => n.IsTrashed && n.TrashedAt < before).ToList();
         if (old.Count > 0) DeleteForever(old);
+        return [.. old.Select(n => n.Id)];
     }
 
     // ---- Earlier versions --------------------------------------------------------------------
@@ -269,7 +270,23 @@ public sealed class NoteStore : IDisposable
     {
         if (string.IsNullOrWhiteSpace(version.Title + version.Content + string.Concat(version.ItemTexts))) return;
         Run("INSERT INTO versions (note, data) VALUES ($id, $data)", ("$id", noteId), ("$data", Seal(version.Json, "version/" + noteId)));
-        Run("DELETE FROM versions WHERE note=$id AND id NOT IN (SELECT id FROM versions WHERE note=$id ORDER BY id DESC LIMIT $keep)", ("$id", noteId), ("$keep", MaxVersions));
+        TrimVersions(noteId);
+    }
+
+    /// <summary>Lets go of the oldest, but of text saved from a conflict only once there's nothing else left to let go of.</summary>
+    private void TrimVersions(string noteId)
+    {
+        var found = new List<(long Id, bool Conflict)>();
+        using (var all = Command("SELECT id, data FROM versions WHERE note=$id ORDER BY id", ("$id", noteId)))
+        using (var r = all.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                try { found.Add((r.GetInt64(0), new NoteVersion(Unseal((byte[])r[1], "version/" + noteId)).IsConflict)); }
+                catch (CryptographicException) { found.Add((r.GetInt64(0), false)); }
+            }
+        }
+        foreach (var (id, _) in found.OrderBy(v => v.Conflict).Take(found.Count - MaxVersions)) Run("DELETE FROM versions WHERE id=$id", ("$id", id));
     }
 
     // ---- Labels ------------------------------------------------------------------------------
@@ -358,7 +375,7 @@ public sealed class NoteStore : IDisposable
                     {
                         // The same note, edited since on another device: update it and keep what it replaces in its history.
                         AddVersion(id, NoteVersion.Of(current));
-                        foreach (var key in (string[])["images", "showLinkPreviews"]) if (current.Json[key] is { } kept) json[key] = kept.DeepClone();
+                        foreach (var key in (string[])["images", "photos", "showLinkPreviews"]) if (current.Json[key] is { } kept) json[key] = kept.DeepClone();
                         json["changedAt"] = current.ChangedAt;
                     }
                     else if (id == null || _notes.ContainsKey(id) || _stored.Contains(id)) id = SyncId.New(); // An older copy of a note that's changed since: keep both.
@@ -404,16 +421,17 @@ public sealed class NoteStore : IDisposable
 
     private void RecordDeleted(string id, string kind, long changedAt)
     {
-        var at = _deleted[id] = Math.Max(Now, changedAt + 1);
+        var at = Math.Max(Now, changedAt + 1);
+        _deleted[id] = (kind, at);
         Put(DeletedKind, id, new JsonObject { ["kind"] = kind, ["deletedAt"] = at });
     }
 
     /// <summary>Forgets that an id was deleted, and returns a change time that beats the deletion.</summary>
     private long Revive(string id)
     {
-        if (!_deleted.Remove(id, out var at)) return Now;
+        if (!_deleted.Remove(id, out var was)) return Now;
         Run("DELETE FROM items WHERE kind='deleted' AND id=$id", ("$id", id));
-        return Math.Max(Now, at + 1);
+        return Math.Max(Now, was.At + 1);
     }
 
     private void InTransaction(Action work)
@@ -425,9 +443,10 @@ public sealed class NoteStore : IDisposable
         {
             // Nothing reached the disk after all, so these still need saving.
             foreach (var (note, first) in _saving) { note.Dirty = true; if (first) _stored.Remove(note.Id); }
+            for (var i = _undo.Count - 1; i >= 0; i--) _undo[i]();
             throw;
         }
-        finally { _transaction = null; _saving.Clear(); }
+        finally { _transaction = null; _saving.Clear(); _undo.Clear(); }
     }
 
     private SqliteCommand Command(string sql, params (string Name, object Value)[] values)

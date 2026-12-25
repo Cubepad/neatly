@@ -19,12 +19,13 @@ public static partial class SyncId
 /// </summary>
 public sealed class Note
 {
-    private readonly JsonObject _json;
+    private JsonObject _json;
     private string _title, _content;
 
     public Note(JsonObject json) => (_json, _title, _content) = (json, Str(json, "title"), Str(json, "content"));
 
     internal JsonObject Json => _json;
+    internal void Replace(JsonObject json) => (_json, _title, _content) = (json, Str(json, "title"), Str(json, "content"));
     /// <summary>Has changes that <see cref="NoteStore.Save"/> hasn't written yet.</summary>
     public bool Dirty { get; internal set; }
 
@@ -54,7 +55,10 @@ public sealed class Note
     public IReadOnlyList<ChecklistItem> Items => (_json["items"] as JsonArray ?? []).OfType<JsonObject>().Select(i => new ChecklistItem(this, i)).ToList();
 
     public bool IsBlank => string.IsNullOrWhiteSpace(Title) && string.IsNullOrWhiteSpace(Content)
-        && Items.All(i => string.IsNullOrWhiteSpace(i.Text)) && _json["images"] is not JsonArray { Count: > 0 };
+        && Items.All(i => string.IsNullOrWhiteSpace(i.Text)) && _json["images"] is not JsonArray { Count: > 0 } && Photos.Count == 0;
+
+    /// <summary>The names of photos added on another device. Windows can't show them yet, but must know they're there.</summary>
+    public IReadOnlyList<string> Photos => [.. (_json["photos"] as JsonArray ?? []).Select(p => p is JsonValue v && v.TryGetValue(out string? s) ? s : null).OfType<string>()];
 
     /// <summary>What two copies of the same note have in common, to avoid restoring a note that's already here.</summary>
     internal string Fingerprint => $"{CreatedAt}|{Title}|{Content}|{IsChecklist}|{string.Join('\u0001', Items.Select(i => i.Text + i.Checked))}";
@@ -136,6 +140,10 @@ public sealed class NoteVersion(JsonObject json)
     public string Content => Note.Str(json, "content");
     public bool IsChecklist => Note.Bool(json, "isChecklist");
     public long SavedAt => Note.Long(json, "savedAt") ?? 0;
+    /// <summary>Text that couldn't be merged with another device's, rather than an ordinary earlier version.</summary>
+    public bool IsConflict => Note.Bool(json, "conflict");
+    /// <summary>For those, the device it was written on.</summary>
+    public string From => Note.Str(json, "from");
     public IEnumerable<string> ItemTexts => (json["items"] as JsonArray ?? []).OfType<JsonObject>().Select(i => Note.Str(i, "text"));
 
     internal static NoteVersion Of(Note n) => new(new JsonObject
