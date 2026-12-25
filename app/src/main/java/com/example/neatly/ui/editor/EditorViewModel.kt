@@ -7,18 +7,18 @@ import com.example.neatly.data.ChecklistItem
 import com.example.neatly.data.groups
 import com.example.neatly.data.toggled
 import com.example.neatly.data.Note
-import com.example.neatly.data.NotePhotos
+import com.example.neatly.data.ImageStore
+import com.example.neatly.data.NoteLocks
 import com.example.neatly.data.NotesRepository
+import com.example.neatly.data.OpenNote
+import com.example.neatly.data.withLock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -31,7 +31,7 @@ class EditorViewModel(
     initial: Note?,
     /** The note as the list already has it, so it's on screen from the very first frame. */
     cached: Note? = null,
-) : ViewModel() {
+) : ViewModel(), OpenNote {
 
     private val _note = MutableStateFlow(initial ?: cached ?: Note())
     val note: StateFlow<Note> = _note.asStateFlow()
@@ -59,19 +59,19 @@ class EditorViewModel(
     private var lastHistoryPush = 0L
 
     private var saveJob: Job? = null
-    private val saving = Mutex()
 
     /** The note as it was when this editing session started, kept for version history. */
     private var original: Note? = cached
     private var dirty = initial != null && !initial.isBlank
 
     init {
+        NoteLocks.register(this)
         // A note that starts with content (shared text, photos, a template) is saved straight away, so
         // it isn't lost if the app is closed before anything is typed.
         if (dirty) saveJob = viewModelScope.launch { persist() }
         if (noteId != 0L) {
             viewModelScope.launch {
-                val stored = repository.get(noteId)
+                val stored = NoteLocks.holding { repository.get(noteId) }
                 // Usually identical to the cached copy. If you've already started typing, keep that.
                 if (stored != null && (cached == null || (stored != cached && _note.value === cached))) {
                     _note.value = stored
@@ -138,9 +138,10 @@ class EditorViewModel(
 
     /**
      * One save at a time, and never abandoned halfway: a new note only gets its id once it's been
-     * saved, so a save cut short by more typing could otherwise store the note twice.
+     * saved, so a save cut short by more typing could otherwise store the note twice. It also waits
+     * for the note to be locked or unlocked, so it can't be saved the way it was before.
      */
-    private suspend fun persist() = saving.withLock { withContext(NonCancellable) { write() } }
+    private suspend fun persist() = NoteLocks.holding { withContext(NonCancellable) { write() } }
 
     private suspend fun write() {
         val n = _note.value
@@ -277,38 +278,54 @@ class EditorViewModel(
     fun togglePin() = edit(coalesce = false) { it.copy(isPinned = !it.isPinned, pinOrder = if (!it.isPinned) System.currentTimeMillis() else it.pinOrder) }
     /** Re-reads the note, e.g. after the vault was unlocked. */
     fun reload() {
-        if (noteId == 0L && _note.value.id == 0L) return
+        if (openId == 0L) return
         viewModelScope.launch {
-            repository.get(_note.value.id.takeIf { it != 0L } ?: noteId)?.let { _note.value = it }
+            NoteLocks.holding { repository.get(openId)?.let { _note.value = it } }
             _revision.value++
         }
     }
 
+    // ---- Locking -----------------------------------------------------------------------------
+
+    override val openId: Long get() = _note.value.id.takeIf { it != 0L } ?: noteId
+    override val photos: List<String> get() = (undoStack + redoStack + _note.value).flatMap { it.images }
+
+    override suspend fun saveWaiting() {
+        if (!dirty) return
+        saveJob?.cancel()
+        write()
+    }
+
     /**
-     * Locks or unlocks the note and re-encrypts its photos. Undo steps change with it: going back to
-     * one must not bring back photos encrypted for the other state, so this isn't a step itself.
-     * False if a photo couldn't be copied; the note then stays as it was.
+     * Undo steps change with the note: going back to one must not bring back the old lock state, or
+     * photos encrypted for it. Locking isn't a step itself.
      */
-    suspend fun setLocked(context: Context, locked: Boolean): Boolean = withContext(NonCancellable) {
-        saving.withLock { } // let a save in progress finish, so a new note has its id
-        if (_note.value.isSealedShut) {
-            val open = repository.reveal(_note.value)
-            if (open.isSealedShut) return@withContext false // can't unlock what we can't read
-            _note.value = open
+    override fun lockChanged(stored: Note, renamed: Map<String, String>) {
+        undoStack.indices.forEach { undoStack[it] = undoStack[it].withLock(stored.isLocked, renamed) }
+        redoStack.indices.forEach { redoStack[it] = redoStack[it].withLock(stored.isLocked, renamed) }
+        if (_note.value.isSealedShut) { // opened while it couldn't be read
+            _note.value = stored
             _revision.value++
+        } else {
+            _note.value = _note.value.withLock(stored.isLocked, renamed)
         }
-        val names = (undoStack + redoStack + _note.value).flatMap { it.images }
-        val renamed = NotePhotos.changeLock(context, _note.value.id, names, repository.allNotes.first(), vault = locked)
-            ?: return@withContext false
-        fun changed(n: Note) = n.copy(
-            isLocked = locked, isPinned = n.isPinned && !locked, sealed = null, images = n.images.map { renamed[it] ?: it },
-        )
-        undoStack.indices.forEach { undoStack[it] = changed(undoStack[it]) }
-        redoStack.indices.forEach { redoStack[it] = changed(redoStack[it]) }
-        _note.value = changed(_note.value).copy(updatedAt = System.currentTimeMillis())
         lastHistoryPush = 0
+    }
+
+    /** Locks or unlocks the note. False if a photo couldn't be copied; the note then stays as it was. */
+    suspend fun setLocked(context: Context, locked: Boolean): Boolean = withContext(NonCancellable) {
+        NoteLocks.holding { saveWaiting() } // so a new note has its id
+        if (openId == 0L) { // still empty, so there's nothing stored to change
+            NoteLocks.holding {
+                ImageStore.moveTo(context, photos, vault = locked) // ones an undo step would bring back
+                lockChanged(_note.value.copy(isLocked = locked), emptyMap())
+            }
+            return@withContext true
+        }
+        if (!NoteLocks.change(context, repository, openId, locked)) return@withContext false
+        _note.value = _note.value.copy(updatedAt = System.currentTimeMillis())
         scheduleSave()
-        flush() // the photos have already changed, so don't wait to save the note
+        flush()
         true
     }
 
@@ -317,6 +334,12 @@ class EditorViewModel(
         edit(coalesce = false) { it.copy(reminderAt = at, reminderRepeat = if (at == null) "none" else repeat.key) }
 
     // ---- Images & quick input ---------------------------------------------------------------
+
+    /** Adds photos that were just imported, even if the note was locked or unlocked in the meantime. */
+    suspend fun addPhotos(context: Context, names: List<String>) = NoteLocks.holding {
+        ImageStore.moveTo(context, names, vault = _note.value.isLocked)
+        addImages(names)
+    }
 
     fun addImages(names: List<String>) {
         if (names.isEmpty()) return
@@ -378,9 +401,10 @@ class EditorViewModel(
 
     suspend fun close(): Note? = withContext(NonCancellable) {
         saveJob?.cancel()
-        saving.withLock { } // let a save in progress finish, so a new note has its id
-        val n = _note.value
-        original?.let { o -> if (!n.isLocked && changedSinceOpen(n)) repository.addVersion(o) }
+        // Lets a save in progress finish, so a new note has its id. A note being locked keeps no history.
+        val n = NoteLocks.holding {
+            _note.value.also { n -> original?.let { o -> if (!n.isLocked && changedSinceOpen(n)) repository.addVersion(o) } }
+        }
         when {
             n.isSealedShut -> n
             n.isBlank && n.id != 0L -> { repository.deleteForever(listOf(n)); null }

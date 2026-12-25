@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.neatly.data.Label
 import com.example.neatly.data.Note
+import com.example.neatly.data.NoteLocks
 import com.example.neatly.data.NotePhotos
 import com.example.neatly.data.NotesRepository
 import com.example.neatly.data.Settings
@@ -495,21 +496,9 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * Locks or unlocks notes and re-encrypts their photos, without touching photos other notes use.
-     * Returns how many were changed; a note whose photo couldn't be copied stays as it was.
-     */
-    private suspend fun changeLock(targets: List<Note>, locked: Boolean): Int {
-        var all = repository.allNotes.first()
-        val changed = targets.mapNotNull { note ->
-            val renamed = NotePhotos.changeLock(getApplication(), note.id, note.images, all, vault = locked) ?: return@mapNotNull null
-            val new = note.copy(isLocked = locked, isPinned = note.isPinned && !locked, sealed = null, images = note.images.map { renamed[it] ?: it })
-            all = all.map { if (it.id == new.id) new else it }
-            new
-        }
-        repository.update(changed)
-        return changed.size
-    }
+    /** Returns how many notes were changed; a note whose photo couldn't be copied stays as it was. */
+    private suspend fun changeLock(targets: List<Note>, locked: Boolean): Int =
+        targets.count { NoteLocks.change(getApplication(), repository, it.id, locked) }
 
     fun selectSection(section: Section) {
         _section.value = section

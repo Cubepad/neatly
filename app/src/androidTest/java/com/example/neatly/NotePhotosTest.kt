@@ -329,4 +329,186 @@ class NotePhotosTest {
         assertEquals("Secret", repo.get(a.id)!!.title)
         assertReadableWhileClosed(repo.get(a.id)!!, bytes)
     }
+
+    // ---- Locking from the list while the note is open beside it -------------------------------
+
+    private suspend fun EditorViewModel.type(edit: EditorViewModel.() -> Unit) = withContext(Dispatchers.Main) { edit() }
+    private suspend fun EditorViewModel.save() = withContext(Dispatchers.Main) { flush() }
+
+    /** What's really in the database, before [repo] opens a locked note. */
+    private suspend fun stored(id: Long) = repo.allNotes.first().single { it.id == id }
+
+    @Test fun typingAfterLockingFromTheListKeepsTheNoteLocked() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red)
+        val editor = editor(a)
+        doing { lockNotes(listOf(a)) }
+        assertTrue(editor.note.value.isLocked)
+        editor.type { setContent("after") }
+        withTimeout(5_000) { editor.saved.first { it } } // saved by itself, after a pause
+        val now = repo.get(a.id)!!
+        assertEquals("after", now.content)
+        assertLockedAway(now, bytes)
+        assertEquals("", stored(a.id).content)
+        assertTrue(stored(a.id).isSealedShut)
+    }
+
+    @Test fun typingAfterUnlockingFromTheListKeepsTheNoteUnlocked() = runBlocking {
+        val red = photo(Color.RED, vault = true); val bytes = ImageStore.read(app, red)
+        val a = note("A", red, locked = true)
+        val editor = editor(a)
+        doing { unlockNotes(listOf(a)) }
+        assertFalse(editor.note.value.isLocked)
+        editor.type { setContent("after") }
+        editor.save()
+        val now = stored(a.id)
+        assertFalse(now.isLocked)
+        assertEquals("after", now.content)
+        assertReadableWhileClosed(now, bytes)
+    }
+
+    @Test fun textStillWaitingToBeSavedIsKeptWhenTheListLocksOrUnlocks() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red)
+        val editor = editor(a)
+        editor.type { setContent("before the lock") }
+        doing { lockNotes(listOf(a)) }
+        assertEquals("before the lock", repo.get(a.id)!!.content)
+        assertEquals("before the lock", editor.note.value.content)
+        assertLockedAway(repo.get(a.id)!!, bytes)
+        editor.type { setContent("before the unlock") }
+        doing { unlockNotes(listOf(a)) }
+        assertEquals("before the unlock", stored(a.id).content)
+        editor.save()
+        assertEquals("before the unlock", stored(a.id).content)
+        assertReadableWhileClosed(stored(a.id), bytes)
+    }
+
+    @Test fun textTypedWhileTheListIsLockingIsKept() = runBlocking {
+        val names = List(4) { photo(Color.RED) }; val bytes = names.map { ImageStore.read(app, it) }.toTypedArray()
+        val a = note("A", *names.toTypedArray())
+        val editor = editor(a)
+        doing {
+            lockNotes(listOf(a)) // still busy with the photos when this returns
+            editor.setContent("typed meanwhile")
+        }
+        editor.save()
+        assertEquals("typed meanwhile", repo.get(a.id)!!.content)
+        assertLockedAway(repo.get(a.id)!!, *bytes)
+    }
+
+    /** The list can be a moment behind, so the copy of the note it hands over may be old. */
+    @Test fun lockingFromTheListKeepsTextTheListHasNotSeenYet() = runBlocking {
+        val a = note("A")
+        val editor = editor(a)
+        editor.type { setContent("saved") }
+        editor.save()
+        doing { lockNotes(listOf(a)) }
+        assertEquals("saved", repo.get(a.id)!!.content)
+        assertTrue(stored(a.id).isSealedShut)
+    }
+
+    @Test fun anOpenEditorUsesTheNewNamesOfSharedPhotos() = runBlocking {
+        val red = photo(Color.RED); val blue = photo(Color.BLUE)
+        val bytes = listOf(red, blue).map { ImageStore.read(app, it) }.toTypedArray()
+        val a = note("A", red, blue); val b = note("B", red)
+        val editor = editor(a)
+        editor.type { setTitle("A1"); removeImage(red) }
+        doing { lockNotes(listOf(a)) }
+        editor.type { undo() }
+        editor.save()
+        val locked = repo.get(a.id)!!
+        assertFalse(red in locked.images)
+        assertLockedAway(locked, *bytes)
+        assertEquals(listOf(red), repo.get(b.id)!!.images)
+        assertReadableWhileClosed(repo.get(b.id)!!, bytes[0])
+        editor.type { redo() }
+        editor.save()
+        assertLockedAway(repo.get(a.id)!!, bytes[1])
+        doing { unlockNotes(listOf(locked)) }
+        editor.type { undo() }
+        editor.save()
+        assertReadableWhileClosed(stored(a.id), *bytes)
+        assertReadableWhileClosed(repo.get(b.id)!!, bytes[0])
+    }
+
+    @Test fun aPhotoNotYetSavedIsLockedAwayToo() = runBlocking {
+        val red = photo(Color.RED); val blue = photo(Color.BLUE)
+        val bytes = listOf(red, blue).map { ImageStore.read(app, it) }.toTypedArray()
+        val a = note("A", red)
+        val editor = editor(a)
+        editor.type { addImages(listOf(blue)) }
+        doing { lockNotes(listOf(a)) }
+        editor.save()
+        assertLockedAway(repo.get(a.id)!!, *bytes)
+    }
+
+    @Test fun aPhotoImportedWhileTheListIsLockingIsLockedAwayToo() = runBlocking {
+        val red = photo(Color.RED); val blue = photo(Color.BLUE) // blue was imported before the lock
+        val bytes = listOf(red, blue).map { ImageStore.read(app, it) }.toTypedArray()
+        val a = note("A", red)
+        val editor = editor(a)
+        doing { lockNotes(listOf(a)) }
+        withContext(Dispatchers.Main) { editor.addPhotos(app, listOf(blue)) }
+        editor.save()
+        assertLockedAway(repo.get(a.id)!!, *bytes)
+    }
+
+    @Test fun aNoteIsNotLockedOnceTheVaultHasClosed() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red)
+        val editor = editor(a)
+        Vault.lock()
+        assertFalse(editor.lock(true))
+        assertFalse(editor.note.value.isLocked)
+        assertEquals(a, repo.get(a.id))
+        assertReadableWhileClosed(a, bytes)
+    }
+
+    @Test fun lockingInTheEditorKeepsTextStillWaitingToBeSaved() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red)
+        val editor = editor(a)
+        editor.type { setContent("one") }
+        assertTrue(editor.lock(true))
+        assertEquals("one", repo.get(a.id)!!.content)
+        assertTrue(stored(a.id).isSealedShut)
+        editor.type { setContent("two") }
+        assertTrue(editor.lock(false))
+        assertEquals("two", stored(a.id).content)
+        assertReadableWhileClosed(stored(a.id), bytes)
+    }
+
+    @Test fun aNewNoteCanBeLockedBeforeAnythingIsTyped() = runBlocking {
+        val editor = withContext(Dispatchers.Main) { EditorViewModel(repo, 0L, null) }
+        assertTrue(editor.lock(true))
+        editor.type { setContent("secret") }
+        val id = editor.save()!!.id.also { created += it }
+        assertTrue(stored(id).isSealedShut)
+        assertEquals("secret", repo.get(id)!!.content)
+    }
+
+    /** The same note can be further back too, for example after following links between notes. */
+    @Test fun anotherEditorOfTheSameNoteFollowsTheLock() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red); note("B", red)
+        val behind = editor(a); val front = editor(a)
+        assertTrue(front.lock(true))
+        behind.type { setContent("after") }
+        behind.save()
+        assertEquals("after", repo.get(a.id)!!.content)
+        assertLockedAway(repo.get(a.id)!!, bytes)
+    }
+
+    @Test fun closingTheEditorAfterLockingFromTheListKeepsTheNoteLocked() = runBlocking {
+        val red = photo(Color.RED); val bytes = ImageStore.read(app, red)
+        val a = note("A", red)
+        val editor = editor(a)
+        doing { lockNotes(listOf(a)) }
+        editor.type { setContent("after") }
+        withContext(Dispatchers.Main) { editor.close() }
+        assertEquals("after", repo.get(a.id)!!.content)
+        assertLockedAway(repo.get(a.id)!!, bytes)
+        assertEquals("a locked note keeps no readable history", 0, repo.history(a.id).first().size)
+    }
 }

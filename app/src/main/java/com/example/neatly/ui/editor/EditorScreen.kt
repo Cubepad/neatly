@@ -213,14 +213,14 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
 
     // ---- Launchers -------------------------------------------------------------------------
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { uris ->
-        if (uris.isNotEmpty()) scope.launch { vm.addImages(uris.mapNotNull { ImageStore.import(context, it, vault = vm.note.value.isLocked) }) }
+        if (uris.isNotEmpty()) scope.launch { vm.addPhotos(context, uris.mapNotNull { ImageStore.import(context, it, vault = vm.note.value.isLocked) }) }
     }
     var pendingCamera by remember { mutableStateOf<String?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val name = pendingCamera
         pendingCamera = null
         if (name != null) scope.launch {
-            if (ok && ImageStore.sealCameraCapture(context, name, vault = vm.note.value.isLocked)) vm.addImages(listOf(name))
+            if (ok && ImageStore.sealCameraCapture(context, name, vault = vm.note.value.isLocked)) vm.addPhotos(context, listOf(name))
             else ImageStore.file(context, name).delete()
         }
     }
@@ -324,7 +324,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
             onSave = { bitmap ->
                 sketching = false
                 scope.launch {
-                    ImageStore.importBitmap(context, bitmap, vault = vm.note.value.isLocked)?.let { vm.addImages(listOf(it)); app.post("Sketch added") }
+                    ImageStore.importBitmap(context, bitmap, vault = vm.note.value.isLocked)?.let { vm.addPhotos(context, listOf(it)); app.post("Sketch added") }
                         ?: app.post("Couldn't save the sketch")
                 }
             },
@@ -407,7 +407,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
             .noteDropTarget(onHover = { dropHover = it }) { uris, text ->
                 haptics.confirm()
                 scope.launch {
-                    vm.addImages(uris.mapNotNull { ImageStore.import(context, it, vault = vm.note.value.isLocked) })
+                    vm.addPhotos(context, uris.mapNotNull { ImageStore.import(context, it, vault = vm.note.value.isLocked) })
                     text?.let(vm::appendText)
                 }
             }
