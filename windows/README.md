@@ -30,6 +30,16 @@ Reminders, due dates and locked notes. Reminders and due dates are kept and sync
 - `Neatly.Core.Tests`: tests for storage, and comparisons with results recorded from the Android app in `../fixtures`.
 - `Neatly.App`: the window. `NoteEditor.cs` is the text editor. It holds Neatly's own text, with markers such as `**` hidden, so saving never converts anything. `SyncRunner.cs` decides when to sync.
 
+## How it looks
+
+Neatly's colours and typefaces, on Windows' own controls. `Theme.xaml` has the colours, which match the Android app's default theme, and the fonts come straight from the Android app's folder. Corners, icons and controls are standard WinUI: use `ControlCornerRadius` and `OverlayCornerRadius` rather than numbers, and leave Material shapes to Android.
+
+To see every screen in light and dark with made-up notes:
+
+```
+dotnet run --project Neatly.App -- --pictures pictures
+```
+
 ## Testing
 
 ```
@@ -38,7 +48,7 @@ dotnet run --project Neatly.App -- --check ../fixtures/backup.json report.txt
 dotnet run --project Neatly.App -- --check sync report.txt
 ```
 
-The last two drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing, and saves pictures of the window beside the report. To try the app without touching your own notes, add `-- --data <folder>`. Both options are only in debug builds.
+The last two drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing, and saves pictures of the window beside the report. To try the app without touching your own notes, add `-- --data <folder>`. These options are only in debug builds.
 
 Released builds are trimmed, which can break things that work in debug. To run the check on a trimmed build:
 

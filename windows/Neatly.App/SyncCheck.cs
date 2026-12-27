@@ -43,9 +43,7 @@ internal static class SyncCheck
         async Task Shot(UIElement what, string name)
         {
             await Task.Delay(400);
-            var target = new RenderTargetBitmap(); await target.RenderAsync(what);
-            var pixels = (await target.GetPixelsAsync()).ToArray();
-            await File.WriteAllBytesAsync(Path.Combine(shots, name + ".png"), await Encode(pixels, target.PixelWidth, target.PixelHeight, BitmapAlphaMode.Premultiplied));
+            await Pictures.Take(what, Path.Combine(shots, name + ".png"));
         }
         NoteStore? other = null;
         var at = new DirectoryInfo(AppContext.BaseDirectory);
@@ -61,7 +59,6 @@ internal static class SyncCheck
             var big = await Picture(3000, 1500, clear: false);
             await window.AddPhotos(note, [() => Task.FromResult(Open(big)), () => Task.FromResult(Open([1, 2, 3]))]);
             Check("a picture is added, and one that isn't a picture is left out", 1, note.Photos.Count);
-            ((Panel)window.Content).Background = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 32, 32, 32)); // Pictures of a window leave out the material behind it.
             var stored = window.Notes!.Photos.Read(note.Photos[0])!;
             Check("it's shrunk and saved as a JPEG", (0xFF, 2048u, 1024u), ((int)stored[0], (await Size(stored)).Width, (await Size(stored)).Height));
             await window.AddPhotos(note, [async () => Open(await Picture(300, 400, clear: true))]);
@@ -208,7 +205,7 @@ internal static class SyncCheck
         }
     }
 
-    private static IRandomAccessStream Open(byte[] bytes) => new MemoryStream(bytes).AsRandomAccessStream();
+    internal static IRandomAccessStream Open(byte[] bytes) => new MemoryStream(bytes).AsRandomAccessStream();
     private static async Task<(uint Width, uint Height)> Size(byte[] image) { var d = await BitmapDecoder.CreateAsync(Open(image)); return (d.PixelWidth, d.PixelHeight); }
 
     private static Task<byte[]> Picture(int width, int height, bool clear)
@@ -223,7 +220,7 @@ internal static class SyncCheck
         return Encode(pixels, width, height, BitmapAlphaMode.Straight);
     }
 
-    private static async Task<byte[]> Encode(byte[] pixels, int width, int height, BitmapAlphaMode alpha)
+    internal static async Task<byte[]> Encode(byte[] pixels, int width, int height, BitmapAlphaMode alpha)
     {
         using var output = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);

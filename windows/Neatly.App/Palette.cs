@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 
@@ -24,6 +25,14 @@ internal static class Palette
         if (c.Chroma == 0 || HighContrast) return null;
         if (Brushes.TryGetValue((key, dark), out var brush)) return brush;
         return Brushes[(key, dark)] = new(dark ? Tone(c.Hue, c.Chroma * 0.75, 27) : Tone(c.Hue, c.Chroma, 91));
+    }
+
+    /// <summary>A brush from Theme.xaml or Windows' own, for this window's theme. Resources looked up in code follow the app's.</summary>
+    public static Brush? Theme(string key, bool dark)
+    {
+        foreach (var from in Application.Current.Resources.MergedDictionaries.Reverse())
+            if (from.ThemeDictionaries.TryGetValue(HighContrast ? "HighContrast" : dark ? "Default" : "Light", out var d) && d is ResourceDictionary r && r.TryGetValue(key, out var b)) return b as Brush;
+        return null;
     }
 
     private static Color Tone(double hue, double chroma, double tone)

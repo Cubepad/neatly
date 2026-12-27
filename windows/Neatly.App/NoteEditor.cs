@@ -25,7 +25,7 @@ public sealed partial class NoteEditor : UserControl
     private enum Block { Unknown = -1, Normal, Bullet, Quote }
 
     private static readonly Look Unknown = new(-1, false);
-    private const float BaseSize = 11.5f; // points
+    private const float BaseSize = 12f; // points
 
     private readonly RichEditBox _box = new()
     {
@@ -33,6 +33,7 @@ public sealed partial class NoteEditor : UserControl
         TextWrapping = TextWrapping.Wrap,
         DisabledFormattingAccelerators = DisabledFormattingAccelerators.All,
         BorderThickness = new(0),
+        FontFamily = (FontFamily)Application.Current.Resources["TextFont"], // Its name must stay under 32 characters, or Windows ignores it here.
         Background = new SolidColorBrush(Colors.Transparent),
         Padding = new(0, 4, 0, 24),
     };
@@ -68,7 +69,13 @@ public sealed partial class NoteEditor : UserControl
         _box.Paste += OnPaste;
         _box.CopyingToClipboard += (_, e) => { e.Handled = true; Copy(); };
         _box.CuttingToClipboard += (_, e) => { e.Handled = true; Copy(); Replace(""); };
-        _box.Loaded += (_, _) => Recolour(); // Until now it ignored the code font.
+        // The box puts its own font and colour on all of the text when it's first laid out, so ours go on after that.
+        SizeChangedEventHandler? first = null;
+        _box.SizeChanged += first = (_, _) =>
+        {
+            _box.SizeChanged -= first;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _formats.Clear(); Recolour(); });
+        };
         _box.ActualThemeChanged += (_, _) => { _formats.Clear(); Recolour(); };
     }
 
@@ -448,7 +455,7 @@ public sealed partial class NoteEditor : UserControl
         }
         var table = string.Concat(colours.Select(c => $@"\red{c.R}\green{c.G}\blue{c.B};"));
         _box.Document.SetText(TextSetOptions.FormatRtf,
-            $@"{{\rtf1\ansi\uc1{{\fonttbl{{\f0 {TextFont};}}{{\f1 {CodeFont};}}{{\f2\fcharset2 Symbol;}}}}{{\colortbl;{table}}}{body}}}");
+            $@"{{\rtf1\ansi\uc1{{\fonttbl{{\f0 {_box.Document.GetDefaultCharacterFormat().Name};}}{{\f1 {CodeFont};}}{{\f2\fcharset2 Symbol;}}}}{{\colortbl;{table}}}{body}}}");
         _blocks[^1] = Block.Unknown; // RTF doesn't style the box's own last paragraph.
     }
 
@@ -512,7 +519,7 @@ public sealed partial class NoteEditor : UserControl
     private Color Resource(string key, Color fallback) => _box.ActualTheme == ElementTheme.Dark == (Application.Current.RequestedTheme == ApplicationTheme.Dark)
         && Application.Current.Resources.TryGetValue(key, out var v) && v is SolidColorBrush b ? b.Color : fallback;
 
-    private const string TextFont = "Segoe UI Variable", CodeFont = "Cascadia Mono";
+    private const string CodeFont = "Cascadia Mono";
     private readonly record struct Appearance(bool Bold, bool Italic, bool Underline, bool Strike, bool Mono, float Size, Color Text, Color? Back);
 
     private Appearance Describe(Look look)
@@ -520,7 +527,7 @@ public sealed partial class NoteEditor : UserControl
         bool Has(Fmt f) => (look.Formats & (1 << (int)f)) != 0;
         var dark = _box.ActualTheme == ElementTheme.Dark;
         static Color Grey(byte v) => Color.FromArgb(255, v, v, v);
-        var accent = Resource("AccentTextFillColorPrimaryBrush", dark ? Color.FromArgb(255, 153, 200, 255) : Color.FromArgb(255, 0, 62, 146));
+        var accent = Resource("AccentTextFillColorPrimaryBrush", dark ? Color.FromArgb(255, 129, 252, 232) : Color.FromArgb(255, 10, 96, 86));
         var size = BaseSize * (Has(Fmt.Heading) ? 1.45f : Has(Fmt.Subheading) ? 1.2f : 1f) * (Has(Fmt.Code) ? 0.92f : 1f);
         return new(
             Bold: Has(Fmt.Bold) || Has(Fmt.Heading) || Has(Fmt.Subheading) || Has(Fmt.Numbered) || Has(Fmt.NoteLink),
@@ -544,7 +551,7 @@ public sealed partial class NoteEditor : UserControl
         f.Italic = On(a.Italic);
         f.Underline = a.Underline ? UnderlineType.Single : UnderlineType.None;
         f.Strikethrough = On(a.Strike);
-        f.Name = a.Mono ? CodeFont : TextFont;
+        if (a.Mono) f.Name = CodeFont; // Otherwise the box's own font.
         f.Size = a.Size;
         f.ForegroundColor = a.Text;
         f.BackgroundColor = a.Back ?? Colors.Transparent;

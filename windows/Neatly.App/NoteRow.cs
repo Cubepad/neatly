@@ -1,9 +1,37 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Neatly.Core;
 
 namespace NeatlyApp;
+
+/// <summary>Notes under one heading in the list.</summary>
+public sealed partial class RowGroup(string name) : ObservableCollection<NoteRow>
+{
+    public string Name { get; } = name;
+    public string Number => Count.ToString();
+    private bool _headed;
+    public Visibility Heading => _headed ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>There are only headings when some notes are pinned.</summary>
+    public void Update(bool headed)
+    {
+        _headed = headed;
+        OnPropertyChanged(new(nameof(Heading))); OnPropertyChanged(new(nameof(Number)));
+    }
+}
+
+/// <summary>A checklist item, as shown on its note's card.</summary>
+public sealed partial class RowItem(string text, bool done, int indent)
+{
+    public string Text { get; } = text;
+    public Thickness Indent { get; } = new(Math.Min(indent, 2) * 18, 0, 0, 0);
+    public Thickness Edge { get; } = new(done ? 0 : 1.5);
+    public Visibility Ticked { get; } = done ? Visibility.Visible : Visibility.Collapsed;
+    public double Fade { get; } = done ? 0.55 : 1;
+    public Windows.UI.Text.TextDecorations Line { get; } = done ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None;
+}
 
 /// <summary>How a note looks in the list.</summary>
 public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> loadPhoto) : INotifyPropertyChanged
@@ -13,12 +41,22 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
     public string Title { get; private set; } = "";
     public string Preview { get; private set; } = "";
-    public string Details { get; private set; } = "";
+    public string When { get; private set; } = "";
+    public string Done { get; private set; } = "";
+    public double DoneShare { get; private set; }
+    public IReadOnlyList<RowItem> Items { get; private set; } = [];
+    public IReadOnlyList<string> Labels { get; private set; } = [];
+    public Visibility HasItems { get; private set; }
     public Visibility HasPreview { get; private set; }
     public Visibility Pinned { get; private set; }
-    public Brush? Tint { get; private set; }
+    public Brush? Fill { get; private set; }
     public Visibility HasPhoto => Note.Photos.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
+    public string PhotoCount => Note.Photos.Count.ToString();
+    public Visibility HasMorePhotos => Note.Photos.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    private const int KeepPhotos = 40;
+    private static readonly List<NoteRow> Loaded = [];
     private ImageSource? _photo;
     private string? _photoName;
     /// <summary>The first photo. Only loaded for rows that are on screen, because nothing else asks.</summary>
@@ -39,6 +77,9 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     {
         if (await loadPhoto(name) is not { } photo || name != _photoName) return;
         _photo = photo;
+        // Long lists don't hold on to every photo they've ever shown: a row asks again when it comes back.
+        Loaded.Remove(this); Loaded.Add(this);
+        if (Loaded.Count > KeepPhotos) { (Loaded[0]._photo, Loaded[0]._photoName) = (null, null); Loaded.RemoveAt(0); }
         PropertyChanged?.Invoke(this, new(nameof(Photo)));
     }
 
@@ -46,7 +87,10 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     public void ForgetPhoto() => _photoName = null;
 
     /// <summary>Screen readers read this out for the row.</summary>
-    public override string ToString() => string.Join(", ", ((string[])[Title, Preview, Details]).Where(s => s.Length > 0));
+    public override string ToString() => string.Join(", ", ((IEnumerable<string>)[Title, Pinned == Visibility.Visible ? "pinned" : "", Preview, _left, _count, When, .. _labels]).Where(s => s.Length > 0));
+    private List<(string, bool Checked, int Indent)> _items = [];
+    private string _left = "", _count = "";
+    private List<string> _labels = [];
 
     public void Update(NoteStore store, bool dark)
     {
@@ -56,20 +100,36 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
             ? string.Join(", ", items.Where(i => !i.Checked && i.Text.Length > 0).Select(i => i.Text).Take(8))
             : RichText.Strip(Note.Content.Length > 300 ? Note.Content[..300] : Note.Content);
         Title = Note.Title.Trim().Length > 0 ? Line(Note.Title) : body.Trim().Length > 0 ? Line(body.TrimStart().Split('\n')[0]) : Note.Photos.Count > 0 ? (Note.Photos.Count == 1 ? "Photo" : $"{Note.Photos.Count} photos") : Note.IsChecklist ? "New checklist" : "New note";
-        Preview = Note.Title.Trim().Length > 0 || Note.IsChecklist ? Line(body) : Line(string.Join(' ', body.TrimStart().Split('\n').Skip(1)));
-        List<string> details = [Note.IsTrashed && Note.TrashedAt is { } at ? "Deleted " + Times.Relative(at) : Times.Relative(Note.UpdatedAt)];
-        if (Note.IsChecklist && items.Count(i => i.Text.Length > 0) is > 0 and var all) details.Add($"{items.Count(i => i.Checked && i.Text.Length > 0)} of {all} done");
-        details.AddRange(Note.LabelIds.Select(l => store.LabelById(l)?.Name).OfType<string>());
-        Details = string.Join("  ·  ", details);
+        var lines = body.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0);
+        Preview = Note.IsChecklist ? "" : string.Join('\n', Note.Title.Trim().Length > 0 ? lines : lines.Skip(1));
+        When = Note.IsTrashed && Note.TrashedAt is { } at ? "Deleted " + Times.Relative(at) : Times.Relative(Note.UpdatedAt);
+        When = char.ToUpper(When[0]) + When[1..];
+
+        // What's left to do comes first, as on Android.
+        var written = items.Where(i => i.Text.Trim().Length > 0).ToList();
+        var ticked = written.Count(i => i.Checked);
+        HasItems = Note.IsChecklist && written.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DoneShare = written.Count > 0 ? (double)ticked / written.Count : 0;
+        Done = written.Count > 0 && ticked == written.Count ? "Done!" : $"{ticked}/{written.Count}";
+        _left = Note.IsChecklist ? Line(body) : "";
+        _count = HasItems == Visibility.Visible ? $"{ticked} of {written.Count} done" : "";
+        var shown = written.Where(i => !i.Checked).Concat(written.Where(i => i.Checked)).Take(4).Select(i => (Line(i.Text), i.Checked, i.Indent)).ToList();
+        if (!shown.SequenceEqual(_items)) { _items = shown; Items = [.. shown.Select(i => new RowItem(i.Item1, i.Checked, i.Indent))]; }
+
+        var labels = Note.LabelIds.Select(l => store.LabelById(l)?.Name).OfType<string>().ToList();
+        if (!labels.SequenceEqual(_labels)) { _labels = labels; Labels = labels.Count > 2 ? [labels[0], $"+{labels.Count - 1}"] : [.. labels]; }
         HasPreview = Preview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Pinned = Note.IsPinned ? Visibility.Visible : Visibility.Collapsed;
-        Tint = Palette.Brush(Note.Color, dark);
+        Fill = Palette.Brush(Note.Color, dark) ?? Palette.Theme("CardBrush", dark);
         PropertyChanged?.Invoke(this, new(null));
     }
 }
 
 internal static class Times
 {
+    /// <summary>The same as greeting() on Android.</summary>
+    public static string Greeting => DateTime.Now.Hour switch { >= 5 and <= 11 => "Good morning", >= 12 and <= 16 => "Good afternoon", >= 17 and <= 21 => "Good evening", _ => "Late night thoughts" };
+
     /// <summary>The same wording as relativeTime on Android.</summary>
     public static string Relative(long ms)
     {

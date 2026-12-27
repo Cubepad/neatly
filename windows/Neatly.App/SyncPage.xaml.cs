@@ -18,29 +18,38 @@ public sealed partial class SyncPage : UserControl
     internal void Attach(MainWindow window, SyncRunner sync)
     {
         (_window, _sync) = (window, sync);
-        Steps.Children.Add(Card("1", "Share a folder between your devices", "Install a file syncing app such as Syncthing on each device. Make a new, empty folder and share it between them. Your notes only travel between your own devices."));
-        Steps.Children.Add(Card("2", "Choose that folder in Neatly", "Neatly only puts its own encrypted files there."));
-        Steps.Children.Add(Card("3", "Make a sync password", "Then do the same on your other devices, once this one's files have arrived there. Use the same folder and password."));
+        Steps.Children.Add(Step("1", "Share a folder between your devices", "Install a file syncing app such as Syncthing on each device. Make a new, empty folder and share it between them. Your notes only travel between your own devices."));
+        Steps.Children.Add(Step("2", "Choose that folder in Neatly", "Neatly only puts its own encrypted files there."));
+        Steps.Children.Add(Step("3", "Make a sync password", "Then do the same on your other devices, once this one's files have arrived there. Use the same folder and password."));
         _sync.StateChanged += Update;
         Update();
     }
 
-    /// <summary>A card with a glyph or a number, and perhaps a button.</summary>
-    private Grid Card(string mark, string title, string text, string? button = null, Func<Task>? click = null)
+    private static Style Look(string key) => (Style)Application.Current.Resources[key];
+
+    /// <summary>One of the numbered steps.</summary>
+    private Grid Step(string number, string title, string text)
     {
-        var card = new Grid { Style = (Style)Resources["Card"], ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) }, new() { Width = GridLength.Auto } } };
-        FrameworkElement icon = mark[0] < '\uE000' ? new TextBlock { Text = mark, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], MinWidth = 20, HorizontalTextAlignment = TextAlignment.Center } : new FontIcon { Glyph = mark, FontSize = 20 };
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap }, new TextBlock { Text = text, Style = (Style)Resources["CardText"], TextWrapping = TextWrapping.Wrap } } };
+        var mark = new TextBlock { Text = number, Style = (Style)Resources["StepNumber"] };
+        var words = new StackPanel { Spacing = 4, Children = { new TextBlock { Text = title, Style = Look("TitleText") }, new TextBlock { Text = text, Style = Look("QuietText") } } };
         Grid.SetColumn(words, 1);
-        card.Children.Add(icon); card.Children.Add(words);
-        if (button == null) return card;
-        var b = new Button { Content = button, VerticalAlignment = VerticalAlignment.Center };
+        return new() { Style = (Style)Resources["Row"], ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) } }, Children = { mark, words } };
+    }
+
+    /// <summary>A device or a setting, perhaps with a button.</summary>
+    private Grid Row(string glyph, string title, string text, string? button = null, Func<Task>? click = null)
+    {
+        var row = new Grid { Style = (Style)Resources["Row"], ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) }, new() { Width = GridLength.Auto } } };
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = title, Style = Look("BodyText"), FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold }, new TextBlock { Text = text, Style = Look("QuietText") } } };
+        Grid.SetColumn(words, 1);
+        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, VerticalAlignment = VerticalAlignment.Center }); row.Children.Add(words);
+        if (button == null) return row;
+        var b = new Button { Content = button, Padding = new(16, 6, 16, 6), VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(b, $"{button}, {title}");
         b.Click += async (_, _) => await click!();
         Grid.SetColumn(b, 2);
-        card.Children.Add(b);
-        return card;
+        row.Children.Add(b);
+        return row;
     }
 
     /// <summary>Also called when the page is shown, because "2 min ago" gets old.</summary>
@@ -94,12 +103,12 @@ public sealed partial class SyncPage : UserControl
         if (look == _devices) return;
         _devices = look;
         Devices.Children.Clear();
-        if (devices.Count == 0) Devices.Children.Add(Card("\uE8EA", "None yet", "On your other device, choose the same folder once this PC's files have arrived there."));
-        foreach (var d in devices) Devices.Children.Add(Card("\uE8EA", d.Name ?? "Another device", Seen(d), "Remove", () => Remove(d)));
+        if (devices.Count == 0) Devices.Children.Add(Row("\uE8EA", "None yet", "On your other device, choose the same folder once this PC's files have arrived there."));
+        foreach (var d in devices) Devices.Children.Add(Row("\uE8EA", d.Name ?? "Another device", Seen(d), "Remove", () => Remove(d)));
         Here.Children.Clear();
-        Here.Children.Add(Card("\uE8B7", "Sync folder", _sync.Folder, "Change", ChangeFolder));
-        Here.Children.Add(Card("\uE8D7", "Sync password", "If you've forgotten it, you can make a new one here.", "Change", ChangePassword));
-        Here.Children.Add(Card("\uE7E8", "Turn off sync", "Your notes stay on every device.", "Turn off", TurnOff));
+        Here.Children.Add(Row("\uE8B7", "Sync folder", _sync.Folder, "Change", ChangeFolder));
+        Here.Children.Add(Row("\uE8D7", "Sync password", "If you've forgotten it, you can make a new one here.", "Change", ChangePassword));
+        Here.Children.Add(Row("\uE7E8", "Turn off sync", "Your notes stay on every device.", "Turn off", TurnOff));
     }
 
     private static string Seen(OtherDevice d) => d.LastWrote is not { } at ? "Its files are still arriving."

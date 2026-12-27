@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Microsoft.UI.Windowing;
@@ -23,7 +22,8 @@ public sealed partial class MainWindow : Window
     private readonly NoteStore? _store;
     private readonly Preferences _prefs;
     private readonly Dictionary<Note, NoteRow> _rows = [];
-    private ObservableCollection<NoteRow> _shown = [];
+    private List<NoteRow> _shown = [];
+    private RowGroup _pinned = new("Pinned"), _others = new("Everything else");
     private readonly NavigationViewItem _notesItem = Item("Notes", "\uE70B"), _archiveItem = Item("Archive", "\uE7B8"), _trashItem = Item("Trash", "\uE74D"), _newLabelItem = Item("New label", "\uE710");
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private Section _section;
@@ -94,6 +94,7 @@ public sealed partial class MainWindow : Window
         Root.ActualThemeChanged += (_, _) => { Refresh(); Tint(); };
         Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else { Refresh(); if (_onSync) Sync.Update(); if (_sync.On && DateTimeOffset.Now - (_sync.LastAt ?? default) > TimeSpan.FromSeconds(30)) _ = _sync.Run(); } };
         AppWindow.Closing += OnClosing;
+        Root.SizeChanged += (_, e) => ListColumn.Width = new(e.NewSize.Width < 1008 ? 304 : 348);
         Tint();
         BuildNav();
         Refresh(afresh: true);
@@ -226,7 +227,7 @@ public sealed partial class MainWindow : Window
 
     private static NavigationViewItem Item(string text, string glyph) => new() { Content = text, Icon = new FontIcon { Glyph = glyph } };
 
-    private void BuildNav()
+    internal void BuildNav()
     {
         _refreshing = true;
         Nav.MenuItems.Clear();
@@ -353,29 +354,28 @@ public sealed partial class MainWindow : Window
     private void Refresh(bool afresh = false)
     {
         if (_store == null) return;
-        var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, 72))).ToList();
+        var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, 360))).ToList();
         foreach (var row in wanted) row.Update(Store, Dark);
         foreach (var gone in _rows.Keys.Except(Store.Notes).ToList()) _rows.Remove(gone);
         _refreshing = true;
-        if (afresh || NoteList.ItemsSource == null) NoteList.ItemsSource = _shown = new(wanted);
-        else
-        {
-            var keep = wanted.ToHashSet();
-            for (var i = _shown.Count - 1; i >= 0; i--) if (!keep.Contains(_shown[i])) _shown.RemoveAt(i);
-            for (var i = 0; i < wanted.Count; i++)
-            {
-                if (i < _shown.Count && _shown[i] == wanted[i]) continue;
-                if (_shown.IndexOf(wanted[i]) is >= 0 and var at) _shown.RemoveAt(at);
-                _shown.Insert(i, wanted[i]);
-            }
-        }
+        afresh |= NoteList.ItemsSource == null;
+        if (afresh) (_pinned, _others) = (new("Pinned"), new("Everything else"));
+        var top = _section is Section.Notes or Section.Label ? wanted.TakeWhile(r => r.Note.IsPinned).ToList() : [];
+        Arrange(_pinned, top);
+        Arrange(_others, wanted[top.Count..]);
+        _pinned.Update(top.Count > 0); _others.Update(top.Count > 0);
+        if (afresh) { Grouped.Source = new List<RowGroup> { _pinned, _others }; NoteList.ItemsSource = Grouped.View; }
+        _shown = wanted;
         NoteList.SelectedItem = _note != null && _rows.TryGetValue(_note, out var open) && _shown.Contains(open) ? open : null;
         _refreshing = false;
 
-        SectionTitle.Text = _section switch { Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "Notes" };
+        SectionTitle.Text = _section switch { Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => Times.Greeting };
+        SectionNote.Text = _section == Section.Notes ? $"{DateTime.Now:dddd}, {DateTime.Now:M}" : wanted.Count == 1 ? "1 note" : $"{wanted.Count} notes";
         TrashBanner.Visibility = _section == Section.Trash && wanted.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SortButton.Visibility = _section == Section.Trash ? Visibility.Collapsed : Visibility.Visible;
         ListEmpty.Visibility = wanted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        (EmptyTitle.Text, EmptyText.Text) = Store.Notes.Count == 0 ? ("Write your first note", "It saves itself as you type.") : ("Nothing open", "Pick a note from the list, or start a new one.");
+        ListEmptyIcon.Glyph = Search.Text.Trim().Length > 0 ? "\uE721" : _section switch { Section.Archive => "\uE7B8", Section.Trash => "\uE74D", Section.Label => "\uE8EC", _ => "\uE70F" };
         (ListEmptyTitle.Text, ListEmptyText.Text) =
             Search.Text.Trim() is { Length: > 0 } q ? ("Nothing matches", $"No notes here contain \u201C{q}\u201D. Try a different word.")
             : Types.Items.IndexOf(Types.SelectedItem) == 2 ? ("No lists yet", "Press Ctrl+Shift+N to start a checklist.")
@@ -386,6 +386,19 @@ public sealed partial class MainWindow : Window
                 Section.Label => ("No notes here yet", "New notes you make here get this label automatically."),
                 _ => ("A clean slate", "Press Ctrl+N to jot something down, or restore a backup from your phone."),
             };
+    }
+
+    /// <summary>Makes a group hold these rows, moving only the ones that need it.</summary>
+    private static void Arrange(RowGroup group, List<NoteRow> wanted)
+    {
+        var keep = wanted.ToHashSet();
+        for (var i = group.Count - 1; i >= 0; i--) if (!keep.Contains(group[i])) group.RemoveAt(i);
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            if (i < group.Count && group[i] == wanted[i]) continue;
+            if (group.IndexOf(wanted[i]) is >= 0 and var at) group.RemoveAt(at);
+            group.Insert(i, wanted[i]);
+        }
     }
 
     private void OpenFirst()
@@ -534,12 +547,7 @@ public sealed partial class MainWindow : Window
         Open(note);
     }
 
-    private void Tint() => Paper.Background = (_note != null ? Palette.Brush(_note.Color, Dark) : null) ?? Themed("LayerFillColorDefaultBrush");
+    private void Tint() => Paper.Background = (_note != null ? Palette.Brush(_note.Color, Dark) : null) ?? Themed("SheetBrush");
 
-    private Brush? Themed(string key)
-    {
-        // Resources looked up in code follow the app's theme, not this window's.
-        var themes = Application.Current.Resources.MergedDictionaries[0].ThemeDictionaries;
-        return Palette.HighContrast ? null : themes.TryGetValue(Dark ? "Default" : "Light", out var d) && d is ResourceDictionary r && r.TryGetValue(key, out var b) ? b as Brush : null;
-    }
+    private Brush? Themed(string key) => Palette.Theme(key, Dark);
 }

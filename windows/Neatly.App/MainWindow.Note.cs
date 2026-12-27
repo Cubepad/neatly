@@ -47,6 +47,7 @@ public sealed partial class MainWindow
         ShowState();
         Refresh(); // An empty note we just left is gone.
         if (NoteList.SelectedItem != null) NoteList.ScrollIntoView(NoteList.SelectedItem);
+        if (_shown.Count > 0 && _shown[0].Note == note) (VisualTreeHelper.GetChildrenCount(NoteList) > 0 && VisualTreeHelper.GetChild(NoteList, 0) is Border { Child: ScrollViewer all } ? all : null)?.ChangeView(null, 0, null); // Show the heading above it too.
     }
 
     /// <summary>
@@ -141,6 +142,7 @@ public sealed partial class MainWindow
     private void Changed()
     {
         Status.Text = "Saving\u2026";
+        if (_note?.IsChecklist == true) ShowProgress();
         _saveTimer.Stop(); _saveTimer.Start();
     }
 
@@ -169,8 +171,21 @@ public sealed partial class MainWindow
         Name(PinButton, n.IsPinned ? "Unpin" : "Pin");
         Name(ArchiveButton, n.IsArchived ? "Unarchive" : "Archive");
         Name(DeleteButton, n.IsTrashed ? "Delete forever" : "Move to trash");
+        var labels = n.LabelIds.Select(l => Store.LabelById(l)?.Name).OfType<string>().ToList();
+        NoteLabels.ItemsSource = labels;
+        Show(NoteLabels, labels.Count > 0);
+        ShowProgress();
         Status.Text = n.IsTrashed ? "In the trash. Restore it to make changes." : n.Dirty && !n.IsBlank ? "Saving\u2026" : n.IsBlank ? "" : "Edited " + Times.Relative(n.UpdatedAt);
         Tint();
+    }
+
+    private void ShowProgress()
+    {
+        var items = _note is { IsChecklist: true } n ? n.Items.Where(i => i.Text.Trim().Length > 0).ToList() : [];
+        var done = items.Count(i => i.Checked);
+        Progress.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ProgressLine.Value = items.Count > 0 ? (double)done / items.Count : 0;
+        ProgressText.Text = done == items.Count ? "Done!" : $"{done} of {items.Count} done";
     }
 
     private void OnPin(object sender, RoutedEventArgs e) { if (_note != null) SetPinned(_note, !_note.IsPinned); }
@@ -274,15 +289,15 @@ public sealed partial class MainWindow
 
     private void BuildTools()
     {
+        const string Text = "Segoe UI Variable";
         void Add(Fmt fmt, string glyph, string name, string font = "Segoe Fluent Icons")
         {
-            var b = new AppBarToggleButton { Icon = new FontIcon { Glyph = glyph, FontFamily = new(font), FontSize = 16 }, Label = name };
+            var b = new AppBarToggleButton { Icon = new FontIcon { Glyph = glyph, FontFamily = new(font), FontSize = 16, FontWeight = font == Text ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal }, Label = name };
             ToolTipService.SetToolTip(b, name);
             b.Click += (_, _) => { Editor.Toggle(fmt); UpdateTools(); };
             _buttons[fmt] = b;
             Tools.PrimaryCommands.Add(b);
         }
-        const string text = "Segoe UI Variable";
         Add(Fmt.Bold, "\uE8DD", "Bold (Ctrl+B)");
         Add(Fmt.Italic, "\uE8DB", "Italic (Ctrl+I)");
         Add(Fmt.Underline, "\uE8DC", "Underline (Ctrl+U)");
@@ -290,11 +305,11 @@ public sealed partial class MainWindow
         Add(Fmt.Highlight, "\uE7E6", "Highlight");
         Add(Fmt.Code, "\uE943", "Code");
         Tools.PrimaryCommands.Add(new AppBarSeparator());
-        Add(Fmt.Heading, "H1", "Heading", text);
-        Add(Fmt.Subheading, "H2", "Subheading", text);
+        Add(Fmt.Heading, "H1", "Heading", Text);
+        Add(Fmt.Subheading, "H2", "Subheading", Text);
         Add(Fmt.Bullet, "\uE8FD", "Bullet list");
-        Add(Fmt.Numbered, "1.", "Numbered list", text);
-        Add(Fmt.Quote, "\u201D", "Quote", text);
+        Add(Fmt.Numbered, "1.", "Numbered list", Text);
+        Add(Fmt.Quote, "\uE9B2", "Quote");
         Tools.PrimaryCommands.Add(new AppBarSeparator());
         _undo = new() { Icon = new SymbolIcon(Symbol.Undo), Label = "Undo (Ctrl+Z)" };
         _redo = new() { Icon = new SymbolIcon(Symbol.Redo), Label = "Redo (Ctrl+Y)" };
@@ -352,11 +367,11 @@ public sealed partial class MainWindow
         for (var n = 0; n < items.Count; n++)
         {
             var (item, index) = (items[n], n);
-            var check = new CheckBox { IsChecked = item.Checked, IsEnabled = !note.IsTrashed, MinWidth = 0, Margin = new(item.Indent * 28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
-            var box = new TextBox { Text = item.Text, IsReadOnly = note.IsTrashed, PlaceholderText = "List item", Style = (Style)Root.Resources["PlainTextBox"], Opacity = item.Checked ? 0.6 : 1 };
+            var check = new CheckBox { Padding = new(8, 6, 0, 0), IsChecked = item.Checked, IsEnabled = !note.IsTrashed, MinWidth = 0, Margin = new(item.Indent * 28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+            var box = new TextBox { Text = item.Text, IsReadOnly = note.IsTrashed, PlaceholderText = "List item", Style = (Style)Root.Resources["PlainTextBox"], FontSize = 16, Opacity = item.Checked ? 0.55 : 1 };
             AutomationProperties.SetName(box, "List item");
             AutomationProperties.SetName(check, item.Text.Length > 0 ? item.Text : "List item");
-            check.Click += (_, _) => { item.Checked = check.IsChecked == true; box.Opacity = item.Checked ? 0.6 : 1; Changed(); };
+            check.Click += (_, _) => { item.Checked = check.IsChecked == true; box.Opacity = item.Checked ? 0.55 : 1; Changed(); };
             box.TextChanged += (_, _) =>
             {
                 if (note.IsTrashed || Typed(box, item.Text) is var now && now == item.Text) return;
@@ -406,7 +421,7 @@ public sealed partial class MainWindow
             if (item.Id == focus) box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = box.Text.Length; };
         }
         if (note.IsTrashed) return;
-        var add = new Button { Content = "Add item", Style = (Style)Application.Current.Resources["SubtleButtonStyle"], Margin = new(0, 4, 0, 0) };
+        var add = new Button { Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { new FontIcon { Glyph = "\uE710", FontSize = 14 }, new TextBlock { Text = "Add item" } } }, Padding = new(3, 6, 12, 6), Style = (Style)Application.Current.Resources["SubtleButtonStyle"], Margin = new(0, 4, 0, 0) };
         add.Click += (_, _) => AddItem(note, items.Count, 0);
         Checklist.Children.Add(add);
     }

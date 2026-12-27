@@ -9,15 +9,15 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid x:Name="Root">
+    <Grid x:Name="Root" Background="{ThemeResource DeskBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid.Resources>
             <!-- Narrower buttons, so the whole formatting bar fits beside the list. -->
-            <Style TargetType="AppBarToggleButton" BasedOn="{StaticResource DefaultAppBarToggleButtonStyle}"><Setter Property="Width" Value="44" /></Style>
-            <Style TargetType="AppBarButton" BasedOn="{StaticResource DefaultAppBarButtonStyle}"><Setter Property="Width" Value="44" /></Style>
+            <Style TargetType="AppBarToggleButton" BasedOn="{StaticResource DefaultAppBarToggleButtonStyle}"><Setter Property="Width" Value="40" /></Style>
+            <Style TargetType="AppBarButton" BasedOn="{StaticResource DefaultAppBarButtonStyle}"><Setter Property="Width" Value="40" /></Style>
             <!-- Text fields that look like part of the page. -->
             <Style x:Key="PlainTextBox" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
                 <Setter Property="BorderThickness" Value="0" />
@@ -25,38 +25,133 @@
                 <Setter Property="TextWrapping" Value="Wrap" />
                 <Setter Property="AcceptsReturn" Value="True" />
             </Style>
-            <DataTemplate x:Key="NoteTemplate" x:DataType="local:NoteRow">
-                <Grid Padding="12,10" CornerRadius="6" Background="{x:Bind Tint, Mode=OneWay}" ColumnSpacing="8" RowSpacing="2">
+            <Style TargetType="FontIcon"><Setter Property="FontSize" Value="16" /></Style>
+            <Style x:Key="ChipText" TargetType="TextBlock" BasedOn="{StaticResource SmallText}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="TextWrapping" Value="NoWrap" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                <Setter Property="MaxWidth" Value="110" />
+            </Style>
+            <DataTemplate x:Key="ChipTemplate" x:DataType="x:String">
+                <Border Background="{ThemeResource ChipBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="10,4">
+                    <TextBlock Text="{x:Bind}" Style="{StaticResource ChipText}" />
+                </Border>
+            </DataTemplate>
+            <ItemsPanelTemplate x:Key="ChipPanel"><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+            <DataTemplate x:Key="ItemTemplate" x:DataType="local:RowItem">
+                <Grid ColumnSpacing="8" Margin="{x:Bind Indent}">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                    <FontIcon Grid.Column="1" Glyph="&#xE840;" FontSize="12" VerticalAlignment="Center" Visibility="{x:Bind Pinned, Mode=OneWay}" AutomationProperties.Name="Pinned" />
-                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{x:Bind Preview, Mode=OneWay}" Visibility="{x:Bind HasPreview, Mode=OneWay}"
-                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{x:Bind Details, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
-                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <Grid Grid.Column="2" Grid.RowSpan="3" Width="48" Height="48" CornerRadius="4" VerticalAlignment="Center" Visibility="{x:Bind HasPhoto, Mode=OneWay}">
-                        <Image Source="{x:Bind Photo, Mode=OneWay}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Grid>
+                    <Border Width="16" Height="16" CornerRadius="{ThemeResource ControlCornerRadius}" BorderThickness="{x:Bind Edge}" BorderBrush="{ThemeResource QuietBrush}" VerticalAlignment="Center">
+                        <Border Background="{ThemeResource TealBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Visibility="{x:Bind Ticked}">
+                            <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                        </Border>
+                    </Border>
+                    <TextBlock Grid.Column="1" Text="{x:Bind Text}" Opacity="{x:Bind Fade}" TextDecorations="{x:Bind Line}" Style="{StaticResource BodyText}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                 </Grid>
             </DataTemplate>
+            <!-- A note, looking the way it does on Android: its own colour, its photo, what's left to do. -->
+            <DataTemplate x:Key="NoteTemplate" x:DataType="local:NoteRow">
+                <Border Background="{x:Bind Fill, Mode=OneWay}" CornerRadius="{ThemeResource OverlayCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}">
+                    <StackPanel>
+                        <Grid Height="136" Margin="6,6,6,0" CornerRadius="{ThemeResource ControlCornerRadius}" Background="{ThemeResource ChipBrush}" Visibility="{x:Bind HasPhoto, Mode=OneWay}">
+                            <Image Source="{x:Bind Photo, Mode=OneWay}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Border Background="#8C000000" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="9,3" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="{x:Bind HasMorePhotos, Mode=OneWay}">
+                                <TextBlock Text="{x:Bind PhotoCount, Mode=OneWay}" Style="{StaticResource SmallText}" Foreground="White" />
+                            </Border>
+                        </Grid>
+                        <StackPanel Padding="16,13,16,14" Spacing="7">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource TitleText}" FontSize="17" FontWeight="SemiBold" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                <FontIcon Grid.Column="1" Glyph="&#xE840;" FontSize="14" Margin="0,4,0,0" VerticalAlignment="Top" Foreground="{ThemeResource TealBrush}"
+                                          Visibility="{x:Bind Pinned, Mode=OneWay}" AutomationProperties.Name="Pinned" />
+                            </Grid>
+                            <TextBlock Text="{x:Bind Preview, Mode=OneWay}" Visibility="{x:Bind HasPreview, Mode=OneWay}" Style="{StaticResource QuietText}" MaxLines="4" TextTrimming="CharacterEllipsis" />
+                            <StackPanel Spacing="7" Visibility="{x:Bind HasItems, Mode=OneWay}">
+                                <ItemsControl ItemsSource="{x:Bind Items, Mode=OneWay}" ItemTemplate="{StaticResource ItemTemplate}" IsTabStop="False" AutomationProperties.AccessibilityView="Raw">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ProgressBar Maximum="1" Value="{x:Bind DoneShare, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Done, Mode=OneWay}" Style="{StaticResource SmallText}" FontWeight="SemiBold" Foreground="{ThemeResource TealBrush}" />
+                                </Grid>
+                            </StackPanel>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{x:Bind When, Mode=OneWay}" Style="{StaticResource SmallText}" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                <ItemsControl Grid.Column="1" ItemsSource="{x:Bind Labels, Mode=OneWay}" ItemTemplate="{StaticResource ChipTemplate}" ItemsPanel="{StaticResource ChipPanel}" IsTabStop="False" AutomationProperties.AccessibilityView="Raw" />
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </DataTemplate>
+            <DataTemplate x:Key="GroupTemplate" x:DataType="local:RowGroup">
+                <StackPanel Orientation="Horizontal" Spacing="8" Padding="0,10,0,8" Visibility="{x:Bind Heading, Mode=OneWay}">
+                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource TitleText}" FontSize="15" VerticalAlignment="Center" />
+                    <Border Background="{ThemeResource ChipBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="8,2" VerticalAlignment="Center">
+                        <TextBlock Text="{x:Bind Number, Mode=OneWay}" Style="{StaticResource SmallText}" />
+                    </Border>
+                </StackPanel>
+            </DataTemplate>
+            <CollectionViewSource x:Name="Grouped" IsSourceGrouped="True" />
+            <!-- The ring says which note is open. The card itself keeps the note's colour. -->
+            <Style x:Key="NoteCard" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0,0,0,10" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+                <Setter Property="FocusVisualMargin" Value="-2" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListViewItem">
+                            <Grid x:Name="Card" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Over.Opacity" Value="1" /></VisualState.Setters></VisualState>
+                                        <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Over.Opacity" Value="1" /></VisualState.Setters></VisualState>
+                                        <VisualState x:Name="Selected"><VisualState.Setters><Setter Target="Ring.Opacity" Value="1" /></VisualState.Setters></VisualState>
+                                        <VisualState x:Name="PointerOverSelected"><VisualState.Setters><Setter Target="Ring.Opacity" Value="1" /></VisualState.Setters></VisualState>
+                                        <VisualState x:Name="PressedSelected"><VisualState.Setters><Setter Target="Ring.Opacity" Value="1" /></VisualState.Setters></VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                                <Border x:Name="Over" Background="{ThemeResource HoverBrush}" Opacity="0" IsHitTestVisible="False" CornerRadius="{TemplateBinding CornerRadius}" />
+                                <Border x:Name="Ring" BorderBrush="{ThemeResource TealBrush}" BorderThickness="2" Opacity="0" IsHitTestVisible="False" CornerRadius="{TemplateBinding CornerRadius}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </Grid.Resources>
 
-        <TitleBar x:Name="AppTitleBar" Title="Neatly" IsPaneToggleButtonVisible="True" PaneToggleRequested="OnPaneToggle">
-            <AutoSuggestBox x:Name="Search" PlaceholderText="Search notes, lists, labels" QueryIcon="Find" Width="360" VerticalAlignment="Center"
+        <TitleBar x:Name="AppTitleBar" IsPaneToggleButtonVisible="True" PaneToggleRequested="OnPaneToggle">
+            <TitleBar.LeftHeader>
+                <StackPanel Orientation="Horizontal" Spacing="9" Padding="4,0,0,0">
+                    <Image Source="ms-appx:///Assets/Logo.png" Width="22" Height="22" VerticalAlignment="Center" />
+                    <TextBlock Text="Neatly" Style="{StaticResource TitleText}" FontSize="17" VerticalAlignment="Center" />
+                </StackPanel>
+            </TitleBar.LeftHeader>
+            <AutoSuggestBox x:Name="Search" PlaceholderText="Search notes, lists, labels" QueryIcon="Find" Width="380" VerticalAlignment="Center"
                             TextChanged="OnSearch" QuerySubmitted="OnSearchSubmitted" AutomationProperties.Name="Search" />
         </TitleBar>
 
         <NavigationView x:Name="Nav" Grid.Row="1" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False" IsSettingsVisible="False"
-                        OpenPaneLength="220" SelectionChanged="OnNavigated" ItemInvoked="OnNavInvoked">
+                        OpenPaneLength="212" SelectionChanged="OnNavigated" ItemInvoked="OnNavInvoked">
             <NavigationView.FooterMenuItems>
                 <NavigationViewItem x:Name="SyncItem" Content="Sync">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE895;" /></NavigationViewItem.Icon>
@@ -72,31 +167,29 @@
             <Grid>
             <Grid x:Name="NotesView">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="320" />
+                    <ColumnDefinition x:Name="ListColumn" Width="348" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- The list -->
-                <Grid Padding="4,12,4,0">
+                <Grid Padding="8,4,4,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Grid Padding="12,0,8,0" ColumnSpacing="4">
+                    <Grid Padding="4,0,12,0" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="SectionTitle" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" AutomationProperties.HeadingLevel="Level1" />
-                        <Button x:Name="SortButton" Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="8" ToolTipService.ToolTip="Sort" AutomationProperties.Name="Sort">
-                            <FontIcon Glyph="&#xE8CB;" FontSize="16" />
-                            <Button.Flyout><MenuFlyout x:Name="SortMenu" Placement="BottomEdgeAlignedRight" /></Button.Flyout>
-                        </Button>
-                        <SplitButton x:Name="NewButton" Grid.Column="2" Content="New note" Click="OnNew" ToolTipService.ToolTip="New note (Ctrl+N)">
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="SectionNote" Style="{StaticResource QuietText}" FontSize="13" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="SectionTitle" Style="{StaticResource BigTitleText}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" AutomationProperties.HeadingLevel="Level1" />
+                        </StackPanel>
+                        <SplitButton x:Name="NewButton" Grid.Column="1" Click="OnNew" Height="48" ToolTipService.ToolTip="New note (Ctrl+N)" AutomationProperties.Name="New note">
+                            <FontIcon Glyph="&#xE70F;" FontSize="18" Margin="4,0,2,0" />
                             <SplitButton.Flyout>
                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
                                     <MenuFlyoutItem Text="New note" KeyboardAcceleratorTextOverride="Ctrl+N" Click="OnNewNote">
@@ -109,11 +202,23 @@
                             </SplitButton.Flyout>
                         </SplitButton>
                     </Grid>
-                    <SelectorBar x:Name="Types" Grid.Row="1" SelectionChanged="OnTypeChanged">
-                        <SelectorBarItem Text="All" IsSelected="True" />
-                        <SelectorBarItem Text="Notes" />
-                        <SelectorBarItem Text="Lists" />
-                    </SelectorBar>
+                    <Grid Grid.Row="1" Padding="0,14,12,8">
+                        <SelectorBar x:Name="Types" SelectionChanged="OnTypeChanged" HorizontalAlignment="Left">
+                            <SelectorBar.Resources>
+                                <Style TargetType="SelectorBarItem">
+                                    <Setter Property="Margin" Value="4,0,2,0" />
+                                    <Setter Property="FontWeight" Value="Medium" />
+                                </Style>
+                            </SelectorBar.Resources>
+                            <SelectorBarItem Text="All" IsSelected="True" />
+                            <SelectorBarItem Text="Notes"><SelectorBarItem.Icon><FontIcon Glyph="&#xE70B;" /></SelectorBarItem.Icon></SelectorBarItem>
+                            <SelectorBarItem Text="Lists"><SelectorBarItem.Icon><FontIcon Glyph="&#xE9D5;" /></SelectorBarItem.Icon></SelectorBarItem>
+                        </SelectorBar>
+                        <Button x:Name="SortButton" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SubtleButtonStyle}" Width="36" Height="32" Padding="0" ToolTipService.ToolTip="Sort" AutomationProperties.Name="Sort">
+                            <FontIcon Glyph="&#xE8CB;" />
+                            <Button.Flyout><MenuFlyout x:Name="SortMenu" Placement="BottomEdgeAlignedRight" /></Button.Flyout>
+                        </Button>
+                    </Grid>
                     <Grid x:Name="TrashBanner" Grid.Row="2" Padding="12,4,8,8" ColumnSpacing="8" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -122,44 +227,76 @@
                         <TextBlock x:Name="TrashText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Button Grid.Column="1" Content="Empty trash" Click="OnEmptyTrash" VerticalAlignment="Center" />
                     </Grid>
-                    <ListView x:Name="NoteList" Grid.Row="3" ItemTemplate="{StaticResource NoteTemplate}" SelectionChanged="OnNoteSelected"
-                              ContextRequested="OnNoteMenu" KeyDown="OnListKey" Padding="0,4,0,8" AutomationProperties.Name="Notes">
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0,1" />
-                            </Style>
-                        </ListView.ItemContainerStyle>
+                    <ListView x:Name="NoteList" Grid.Row="3" ItemTemplate="{StaticResource NoteTemplate}" ItemContainerStyle="{StaticResource NoteCard}" SelectionChanged="OnNoteSelected"
+                              ContextRequested="OnNoteMenu" KeyDown="OnListKey" Padding="4,0,12,8" IsSynchronizedWithCurrentItem="False" AutomationProperties.Name="Notes">
+                        <ListView.ItemsPanel><ItemsPanelTemplate><ItemsStackPanel AreStickyGroupHeadersEnabled="False" /></ItemsPanelTemplate></ListView.ItemsPanel>
+                        <ListView.GroupStyle>
+                            <GroupStyle HidesIfEmpty="True" HeaderTemplate="{StaticResource GroupTemplate}">
+                                <GroupStyle.HeaderContainerStyle>
+                                    <Style TargetType="ListViewHeaderItem">
+                                        <Setter Property="MinHeight" Value="0" />
+                                        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListViewHeaderItem"><ContentPresenter /></ControlTemplate></Setter.Value></Setter>
+                                    </Style>
+                                </GroupStyle.HeaderContainerStyle>
+                            </GroupStyle>
+                        </ListView.GroupStyle>
                         <ListView.ItemContainerTransitions><TransitionCollection /></ListView.ItemContainerTransitions>
                     </ListView>
-                    <StackPanel x:Name="ListEmpty" Grid.Row="3" Padding="24,64,24,0" Spacing="4" Visibility="Collapsed">
-                        <TextBlock x:Name="ListEmptyTitle" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalTextAlignment="Center" TextWrapping="Wrap" />
-                        <TextBlock x:Name="ListEmptyText" HorizontalTextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <StackPanel x:Name="ListEmpty" Grid.Row="3" Padding="24,48,32,0" Spacing="8" Visibility="Collapsed">
+                        <FontIcon x:Name="ListEmptyIcon" FontSize="32" Margin="0,0,0,8" Foreground="{ThemeResource TealBrush}" AutomationProperties.AccessibilityView="Raw" />
+                        <TextBlock x:Name="ListEmptyTitle" Style="{StaticResource TitleText}" HorizontalTextAlignment="Center" />
+                        <TextBlock x:Name="ListEmptyText" Style="{StaticResource QuietText}" HorizontalTextAlignment="Center" />
                     </StackPanel>
                 </Grid>
 
                 <!-- The open note -->
-                <Grid x:Name="Paper" Grid.Column="1" CornerRadius="8,0,0,0" BorderThickness="1,1,0,0" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid x:Name="Paper" Grid.Column="1" Margin="0,4,12,12" CornerRadius="{ThemeResource OverlayCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock x:Name="Empty" Grid.Row="3" Text="Select a note, or press Ctrl+N to write one." HorizontalAlignment="Center" VerticalAlignment="Center"
-                               TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <StackPanel x:Name="Empty" Grid.RowSpan="4" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Padding="24">
+                        <FontIcon Glyph="&#xE70F;" FontSize="48" Margin="0,0,0,12" Foreground="{ThemeResource TealBrush}" AutomationProperties.AccessibilityView="Raw" />
+                        <TextBlock x:Name="EmptyTitle" Style="{StaticResource BigTitleText}" HorizontalTextAlignment="Center" />
+                        <TextBlock x:Name="EmptyText" Style="{StaticResource QuietText}" HorizontalTextAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,16,0,0">
+                            <Button Content="New note" Style="{StaticResource AccentButtonStyle}" Padding="18,8" Click="OnNewNote" />
+                            <Button Content="New checklist" Padding="18,8" Click="OnNewList" />
+                        </StackPanel>
+                    </StackPanel>
 
                     <InfoBar x:Name="Info" IsOpen="False" />
-                    <Grid x:Name="NoteBar" Grid.Row="1" Padding="28,6,12,0" MaxWidth="900" ColumnSpacing="8" Visibility="Collapsed">
+                    <Grid x:Name="NoteBar" Grid.Row="1" Padding="40,10,14,0" ColumnSpacing="8" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="Status" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="Status" VerticalAlignment="Center" Style="{StaticResource SmallText}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         <CommandBar x:Name="Actions" Grid.Column="1" DefaultLabelPosition="Collapsed" Background="Transparent" IsDynamicOverflowEnabled="False">
+                            <!-- Pinned looks calmer than a pressed formatting button. -->
+                            <CommandBar.Resources>
+                                <ResourceDictionary>
+                                    <ResourceDictionary.ThemeDictionaries>
+                                        <ResourceDictionary x:Key="Light">
+                                            <StaticResource x:Key="AppBarToggleButtonBackgroundChecked" ResourceKey="ChipBrush" />
+                                            <StaticResource x:Key="AppBarToggleButtonBackgroundCheckedPointerOver" ResourceKey="ChipBrush" />
+                                            <StaticResource x:Key="AppBarToggleButtonForegroundChecked" ResourceKey="TealBrush" />
+                                            <StaticResource x:Key="AppBarToggleButtonForegroundCheckedPointerOver" ResourceKey="TealBrush" />
+                                            <StaticResource x:Key="AppBarToggleButtonBorderBrushChecked" ResourceKey="ChipBrush" />
+                                        </ResourceDictionary>
+                                        <ResourceDictionary x:Key="Default">
+                                            <StaticResource x:Key="AppBarToggleButtonBackgroundChecked" ResourceKey="ChipBrush" />
+                                            <StaticResource x:Key="AppBarToggleButtonBackgroundCheckedPointerOver" ResourceKey="ChipBrush" />
+                                            <StaticResource x:Key="AppBarToggleButtonForegroundChecked" ResourceKey="TealBrush" />
+                                            <StaticResource x:Key="AppBarToggleButtonForegroundCheckedPointerOver" ResourceKey="TealBrush" />
+                                            <StaticResource x:Key="AppBarToggleButtonBorderBrushChecked" ResourceKey="ChipBrush" />
+                                        </ResourceDictionary>
+                                    </ResourceDictionary.ThemeDictionaries>
+                                </ResourceDictionary>
+                            </CommandBar.Resources>
                             <AppBarToggleButton x:Name="PinButton" Label="Pin" Click="OnPin" ToolTipService.ToolTip="Pin">
                                 <AppBarToggleButton.Icon><FontIcon Glyph="&#xE718;" /></AppBarToggleButton.Icon>
                             </AppBarToggleButton>
@@ -193,12 +330,21 @@
                             </CommandBar.SecondaryCommands>
                         </CommandBar>
                     </Grid>
-                    <Grid x:Name="ToolRow" Grid.Row="2" MaxWidth="900" Padding="16,0,12,0" Visibility="Collapsed">
-                        <CommandBar x:Name="Tools" DefaultLabelPosition="Collapsed" HorizontalAlignment="Left" Background="Transparent" />
-                    </Grid>
-                    <Grid x:Name="Page" Grid.Row="3" Padding="28,8,28,0" MaxWidth="900" RowSpacing="4" Visibility="Collapsed"
+                    <!-- The formatting buttons, in a floating bar as on Android. -->
+                    <Border x:Name="ToolRow" Grid.Row="3" Margin="16,8,16,16" Padding="6,4" HorizontalAlignment="Center" CornerRadius="{ThemeResource OverlayCornerRadius}" Background="{ThemeResource MintBrush}" Visibility="Collapsed">
+                        <CommandBar x:Name="Tools" DefaultLabelPosition="Collapsed" Background="Transparent" Foreground="{ThemeResource OnMintBrush}" />
+                    </Border>
+                    <Grid x:Name="Page" Grid.Row="2" Padding="40,10,40,0" MaxWidth="860" RowSpacing="4" Visibility="Collapsed"
                           Background="Transparent" AllowDrop="True" DragOver="OnPhotoDrag" Drop="OnPhotoDrop">
+                        <Grid.Resources>
+                            <!-- No box around the title or a list item while typing: the page is the box. -->
+                            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                            <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                        </Grid.Resources>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
@@ -206,10 +352,19 @@
                         <ScrollViewer x:Name="PhotoScroll" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
                             <StackPanel x:Name="PhotoStrip" Orientation="Horizontal" Spacing="8" Padding="0,0,0,12" />
                         </ScrollViewer>
-                        <TextBox x:Name="TitleBox" Grid.Row="1" PlaceholderText="Title" FontSize="28" FontWeight="SemiBold" Padding="0,4" MaxHeight="160"
+                        <TextBox x:Name="TitleBox" Grid.Row="1" PlaceholderText="Title" FontFamily="{StaticResource TitleFont}" FontStretch="SemiCondensed" FontSize="36" FontWeight="Bold" CharacterSpacing="-10" Padding="0,2" MaxHeight="180"
                                  Style="{StaticResource PlainTextBox}" TextChanged="OnTitleChanged" PreviewKeyDown="OnTitleKey" AutomationProperties.Name="Title" />
-                        <local:NoteEditor x:Name="Editor" Grid.Row="2" />
-                        <ScrollViewer x:Name="ChecklistScroll" Grid.Row="2">
+                        <ItemsControl x:Name="NoteLabels" Grid.Row="2" ItemTemplate="{StaticResource ChipTemplate}" ItemsPanel="{StaticResource ChipPanel}" Margin="0,2,0,10" IsTabStop="False" Visibility="Collapsed" AutomationProperties.Name="Labels" />
+                        <Grid x:Name="Progress" Grid.Row="3" ColumnSpacing="12" Margin="0,4,0,8" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ProgressBar x:Name="ProgressLine" Maximum="1" VerticalAlignment="Center" AutomationProperties.Name="Items done" />
+                            <TextBlock x:Name="ProgressText" Grid.Column="1" Style="{StaticResource BodyText}" FontWeight="SemiBold" Foreground="{ThemeResource TealBrush}" />
+                        </Grid>
+                        <local:NoteEditor x:Name="Editor" Grid.Row="4" />
+                        <ScrollViewer x:Name="ChecklistScroll" Grid.Row="4">
                             <StackPanel x:Name="Checklist" Padding="0,4,0,24" />
                         </ScrollViewer>
                     </Grid>
@@ -217,14 +372,14 @@
 
             </Grid>
 
-                <local:SyncPage x:Name="Sync" Visibility="Collapsed" />
-                <InfoBar x:Name="Toast" IsOpen="False" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="16" MaxWidth="480"
-                         Background="{ThemeResource SolidBackgroundFillColorQuarternaryBrush}" />
+                <local:SyncPage x:Name="Sync" Margin="8,4,12,12" Visibility="Collapsed" />
+                <InfoBar x:Name="Toast" IsOpen="False" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="16,16,16,96" MaxWidth="480"
+                         Background="{ThemeResource DeskSolidBrush}" />
             </Grid>
         </NavigationView>
 
         <!-- A photo at full size, over everything else. -->
-        <Grid x:Name="Viewer" Grid.Row="1" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Visibility="Collapsed" KeyDown="OnViewerKey">
+        <Grid x:Name="Viewer" Grid.Row="1" Background="{ThemeResource DeskSolidBrush}" Visibility="Collapsed" KeyDown="OnViewerKey">
             <Button Click="OnCloseViewer" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Padding="10" Style="{StaticResource SubtleButtonStyle}"
                     ToolTipService.ToolTip="Close (Esc)" AutomationProperties.Name="Close photo">
                 <FontIcon Glyph="&#xE711;" FontSize="16" />
@@ -233,7 +388,7 @@
 
         <!-- Shown instead of everything else when the notes can't be opened. -->
         <StackPanel x:Name="Problem" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="440" Visibility="Collapsed">
-            <TextBlock Text="Your notes couldn't be opened" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+            <TextBlock Text="Your notes couldn't be opened" Style="{StaticResource BigTitleText}" HorizontalAlignment="Center" />
             <TextBlock x:Name="ProblemText" TextWrapping="Wrap" HorizontalTextAlignment="Center" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
         </StackPanel>
     </Grid>

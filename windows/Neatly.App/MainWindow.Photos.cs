@@ -19,7 +19,7 @@ namespace NeatlyApp;
 /// <summary>The open note's photos: above the text, as on Android. Click one to see it full size.</summary>
 public sealed partial class MainWindow
 {
-    private const int PhotoHeight = 168;
+    private const int PhotoHeight = 208;
     private static readonly string[] PhotoTypes = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".gif", ".bmp"];
     private (Note? Note, string Names) _photosShown;
 
@@ -37,7 +37,7 @@ public sealed partial class MainWindow
         {
             var (name, index) = (names[i], i);
             var image = new Image { Height = PhotoHeight, MaxWidth = 480, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
-            var b = new Button { Content = image, Padding = new(0), CornerRadius = new(8), Height = PhotoHeight + 2, MinWidth = 72, Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
+            var b = new Button { Content = image, Padding = new(0), Height = PhotoHeight + 2, MinWidth = 72, Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
             AutomationProperties.SetName(b, $"Photo {i + 1} of {names.Count}");
             b.Click += (_, _) => ShowPhoto(note, index);
             var menu = new MenuFlyout();
