@@ -25,7 +25,9 @@ public sealed class StoreException(string message, Exception? inner = null) : Ex
 /// </summary>
 public sealed partial class NoteStore : IDisposable
 {
-    public const int TrashDays = 30, MaxVersions = 25;
+    public const int NormalTrashDays = 30, MaxVersions = 25;
+    /// <summary>How many days a note stays in the trash before it's deleted for good.</summary>
+    public int TrashDays { get; set; } = NormalTrashDays;
     private const int IvLength = 12, TagLength = 16;
     private const string NoteKind = "note", LabelKind = "label", DeletedKind = "deleted";
 
@@ -256,10 +258,10 @@ public sealed partial class NoteStore : IDisposable
 
     public void EmptyTrash() => DeleteForever(_notes.Values.Where(n => n.IsTrashed));
 
-    /// <summary>Deletes notes that have been in the trash for <paramref name="days"/> days. Returns their ids.</summary>
-    public IReadOnlyList<string> PurgeTrash(int days = TrashDays)
+    /// <summary>Deletes notes that have been in the trash for <paramref name="days"/> days, or <see cref="TrashDays"/>. Returns their ids.</summary>
+    public IReadOnlyList<string> PurgeTrash(int? days = null)
     {
-        var before = Now - (long)TimeSpan.FromDays(days).TotalMilliseconds;
+        var before = Now - (long)TimeSpan.FromDays(days ?? TrashDays).TotalMilliseconds;
         var old = _notes.Values.Where(n => n.IsTrashed && n.TrashedAt < before).ToList();
         if (old.Count > 0) DeleteForever(old);
         return [.. old.Select(n => n.Id)];

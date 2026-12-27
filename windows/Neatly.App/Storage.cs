@@ -31,6 +31,8 @@ internal sealed class Preferences(string folder)
         set => Json[key] = value;
     }
 
+    public int Number(string key, int normal) => Json[key] is JsonValue v && v.TryGetValue(out int i) ? i : normal;
+
     public string? Text(string key) => Json[key] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
     public void SetText(string key, string? text) { if (text == null) Json.Remove(key); else Json[key] = text; }
 

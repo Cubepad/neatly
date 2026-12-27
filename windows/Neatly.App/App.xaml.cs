@@ -16,9 +16,9 @@ public partial class App : Application
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Neatly");
         var cli = Environment.GetCommandLineArgs()[1..];
-#if DEBUG
         // Keep test notes away from real ones: --data <folder>
         if (cli is ["--data", var other, .. var rest]) (folder, cli) = (Path.GetFullPath(other), rest);
+#if DEBUG
         if (cli is ["--check", "sync", var log]) { await SyncCheck.Run(w => _window = w, log); return; }
         if (cli is ["--pictures", var to]) { await Pictures.Run(w => _window = w, to); return; }
         if (cli is ["--check", var file, var report]) { await WindowCheck.Run(w => _window = w, file, report); return; }

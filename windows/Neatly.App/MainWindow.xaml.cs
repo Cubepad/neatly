@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
 
     private readonly NoteStore? _store;
     private readonly Preferences _prefs;
+    private readonly Settings _settings;
     private readonly Dictionary<Note, NoteRow> _rows = [];
     private List<NoteRow> _shown = [];
     private RowGroup _pinned = new("Pinned"), _others = new("Everything else");
@@ -31,7 +32,7 @@ public sealed partial class MainWindow : Window
     private bool _refreshing;
     private Action? _undoAction;
     private readonly SyncRunner _sync = null!;
-    private bool _onSync;
+    private UIElement? _page; // Sync or Settings, when one of them is shown instead of the notes.
 
     private NoteStore Store => _store!;
     private bool Dark => Root.ActualTheme == ElementTheme.Dark;
@@ -49,16 +50,21 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(string folder)
     {
+        _prefs = new(folder);
+        _settings = new(_prefs);
+        Themes.Apply(_settings.Colours, _settings.PureBlack); // First, so everything below starts in the right colours.
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         AppWindow.SetIcon("Assets/AppIcon.ico");
-        _prefs = new(folder);
         PlaceWindow();
+        ApplyColours();
         BuildTools();
+        ToolRow.SizeChanged += OnToolsFirstShown;
         try
         {
             _store = NoteStore.Open(folder, new WindowsKeyProtector());
+            _store.TrashDays = _settings.TrashDays;
             _sync = new(this, _store, _prefs);
             if (!_sync.On) _store.PurgeTrash(); // Otherwise sync does it, because another device may keep them longer.
         }
@@ -77,11 +83,16 @@ public sealed partial class MainWindow : Window
         Editor.StateChanged += UpdateTools;
         Editor.PicturePasted += OnPhotoPasted;
         Sync.Attach(this, _sync);
+        Options.Attach(this, _settings);
         _sync.StateChanged += ShowSyncProblem;
         _saveTimer.Tick += (_, _) => SaveNow();
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.IsOpen = false; };
+        Info.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => Info.Visibility = Info.IsOpen ? Visibility.Visible : Visibility.Collapsed);
         Toast.Closed += (_, _) => _toastTimer.Stop();
-        TrashText.Text = $"Notes in the trash are deleted after {NoteStore.TrashDays} days.";
+        ApplyTrashDays();
+        ApplyTextSize();
+        NameNewButton();
+        UseList();
         foreach (var (sort, text) in (ReadOnlySpan<(Sort, string)>)[(Sort.Edited, "Last edited"), (Sort.Created, "Date created"), (Sort.Title, "Title A\u2013Z")])
         {
             var choice = new RadioMenuFlyoutItem { Text = text, GroupName = "sort", IsChecked = SortBy == sort };
@@ -91,10 +102,16 @@ public sealed partial class MainWindow : Window
         Shortcut(VirtualKey.N, VirtualKeyModifiers.Control, () => New(false));
         Shortcut(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => New(true));
         Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => Search.Focus(FocusState.Keyboard));
+        Shortcut(VirtualKey.F9, VirtualKeyModifiers.None, () => PutBeside(!_settings.NoteBeside));
+        Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, GoBack);
         Root.ActualThemeChanged += (_, _) => { Refresh(); Tint(); };
-        Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else { Refresh(); if (_onSync) Sync.Update(); if (_sync.On && DateTimeOffset.Now - (_sync.LastAt ?? default) > TimeSpan.FromSeconds(30)) _ = _sync.Run(); } };
+        Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else { Refresh(); if (_page == Sync) Sync.Update(); if (_sync.On && DateTimeOffset.Now - (_sync.LastAt ?? default) > TimeSpan.FromSeconds(30)) _ = _sync.Run(); } };
         AppWindow.Closing += OnClosing;
-        Root.SizeChanged += (_, e) => ListColumn.Width = new(e.NewSize.Width < 1008 ? 304 : 348);
+        Body.SizeChanged += (_, _) => LayOut();
+        NoteList.Loaded += (_, _) => LayOut();
+        void WindowsChanged() => DispatcherQueue.TryEnqueue(() => { if (_settings.Colours.Key == "Windows") ApplyColours(); });
+        Themes.WindowsColoursChanged += WindowsChanged;
+        Closed += (_, _) => Themes.WindowsColoursChanged -= WindowsChanged;
         Tint();
         BuildNav();
         Refresh(afresh: true);
@@ -245,7 +262,7 @@ public sealed partial class MainWindow : Window
             Nav.MenuItems.Add(item);
         }
         Nav.MenuItems.Add(_newLabelItem);
-        Nav.SelectedItem = _onSync ? SyncItem : _section switch
+        Nav.SelectedItem = _page == Sync ? SyncItem : _page == Options ? Nav.SettingsItem : _section switch
         {
             Section.Archive => _archiveItem,
             Section.Trash => _trashItem,
@@ -258,20 +275,25 @@ public sealed partial class MainWindow : Window
     private void OnNavigated(NavigationView sender, NavigationViewSelectionChangedEventArgs e)
     {
         if (_refreshing || e.SelectedItem is not NavigationViewItem item) return;
-        ShowSync(item == SyncItem);
-        if (_onSync) return;
+        ShowPage(e.IsSettingsSelected ? Options : item == SyncItem ? Sync : null);
+        if (_page != null) return;
         var (section, label) = item == _archiveItem ? (Section.Archive, null) : item == _trashItem ? (Section.Trash, null)
             : item.Tag is Label l ? (Section.Label, l.Id) : (Section.Notes, (string?)null);
         Go(section, label);
         OpenFirst();
     }
 
-    internal void ShowSync(bool on)
+    internal void ShowSync(bool on) => ShowPage(on ? Sync : null);
+    internal void ShowSettings(bool on) { ShowPage(on ? Options : null); BuildNav(); }
+
+    internal void ScrollSettings(double to) { Options.UpdateLayout(); Options.ScrollTo(to); }
+
+    private void ShowPage(UIElement? page)
     {
-        _onSync = on;
-        if (on) { SaveNow(); Sync.Update(); }
-        Sync.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        NotesView.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        _page = page;
+        if (page != null) SaveNow();
+        if (page == Sync) Sync.Update(); else if (page == Options) Options.Update();
+        foreach (var e in (UIElement[])[Sync, Options, NotesView]) e.Visibility = e == (page ?? NotesView) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Marks Sync in the menu when it has stopped, wherever you are in the app.</summary>
@@ -284,7 +306,7 @@ public sealed partial class MainWindow : Window
 
     private void Go(Section section, string? label = null)
     {
-        if (_onSync) { ShowSync(false); BuildNav(); }
+        if (_page != null) { ShowPage(null); BuildNav(); }
         (_section, _label) = (section, label);
         Search.Text = "";
         Types.SelectedItem = Types.Items[0];
@@ -294,8 +316,6 @@ public sealed partial class MainWindow : Window
     private async void OnNavInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs e)
     {
         if (e.InvokedItemContainer == _newLabelItem) await NameLabel(null);
-        else if (e.InvokedItemContainer == ImportItem) await PickBackup();
-        else if (e.InvokedItemContainer == ExportItem) await SaveBackup();
     }
 
     /// <summary>Asks for a label's name, then makes it or renames <paramref name="label"/>.</summary>
@@ -366,10 +386,11 @@ public sealed partial class MainWindow : Window
         _pinned.Update(top.Count > 0); _others.Update(top.Count > 0);
         if (afresh) { Grouped.Source = new List<RowGroup> { _pinned, _others }; NoteList.ItemsSource = Grouped.View; }
         _shown = wanted;
-        NoteList.SelectedItem = _note != null && _rows.TryGetValue(_note, out var open) && _shown.Contains(open) ? open : null;
+        if (NoteList.SelectionMode == ListViewSelectionMode.Single) NoteList.SelectedItem = _note != null && _rows.TryGetValue(_note, out var open) && _shown.Contains(open) ? open : null;
         _refreshing = false;
 
-        SectionTitle.Text = _section switch { Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => Times.Greeting };
+        SectionTitle.Text = _section switch { Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "" };
+        ShowGreeting();
         SectionNote.Text = _section == Section.Notes ? $"{DateTime.Now:dddd}, {DateTime.Now:M}" : wanted.Count == 1 ? "1 note" : $"{wanted.Count} notes";
         TrashBanner.Visibility = _section == Section.Trash && wanted.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SortButton.Visibility = _section == Section.Trash ? Visibility.Collapsed : Visibility.Visible;
@@ -382,9 +403,9 @@ public sealed partial class MainWindow : Window
             : _section switch
             {
                 Section.Archive => ("Archive is empty", "Archive a note to keep it out of the way without deleting it."),
-                Section.Trash => ("Trash is empty", $"Deleted notes wait here for {NoteStore.TrashDays} days before they're gone."),
+                Section.Trash => ("Trash is empty", $"Deleted notes wait here for {Store.TrashDays} days before they're gone."),
                 Section.Label => ("No notes here yet", "New notes you make here get this label automatically."),
-                _ => ("A clean slate", "Press Ctrl+N to jot something down, or restore a backup from your phone."),
+                _ => ("A clean slate", "Press Ctrl+N to jot something down, or restore a backup in Settings."),
             };
     }
 
@@ -403,18 +424,25 @@ public sealed partial class MainWindow : Window
 
     private void OpenFirst()
     {
-        if (_shown.Count > 0) Open(_shown[0].Note); else Shut();
+        OpenAt(0);
+    }
+
+    /// <summary>Opens the note in this place in the list, or nothing if notes aren't shown beside it.</summary>
+    private void OpenAt(int at)
+    {
+        if (_settings.NoteBeside && _shown.Count > 0) Open(_shown[Math.Min(at, _shown.Count - 1)].Note); else Shut();
     }
 
     private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
-        if (_onSync && Search.Text.Length > 0) { ShowSync(false); BuildNav(); }
+        if (_page != null && Search.Text.Length > 0) { ShowPage(null); BuildNav(); }
+        if (Search.Text.Length > 0) GoBack();
         Refresh();
     }
     private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
         if (_shown.Count == 0) return;
-        if (NoteList.SelectedItem == null) Open(_shown[0].Note);
+        if (_settings.NoteBeside && NoteList.SelectedItem == null) Open(_shown[0].Note);
         NoteList.Focus(FocusState.Keyboard);
     }
     private void OnTypeChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) => Refresh();
@@ -426,7 +454,14 @@ public sealed partial class MainWindow : Window
 
     private void OnListKey(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.Delete || _note == null) return;
+        if (e.Key != VirtualKey.Delete) return;
+        if (_note == null)
+        {
+            if ((e.OriginalSource as ListViewItem)?.Content is not NoteRow { Note: var note }) return;
+            e.Handled = true;
+            if (note.IsTrashed) _ = DeleteForever(note); else Trash(note);
+            return;
+        }
         e.Handled = true;
         OnDelete(sender, e);
     }
@@ -462,7 +497,7 @@ public sealed partial class MainWindow : Window
 
     // ---- What you can do to a note ------------------------------------------------------------
 
-    private void OnNew(SplitButton sender, SplitButtonClickEventArgs args) => New(false);
+    private void OnNew(SplitButton sender, SplitButtonClickEventArgs args) => New(_settings.StartWithChecklist);
     private void OnNewNote(object sender, RoutedEventArgs e) => New(false);
     private void OnNewList(object sender, RoutedEventArgs e) => New(true);
 
@@ -471,7 +506,9 @@ public sealed partial class MainWindow : Window
         if (_dialogOpen || !Leave()) return;
         if (_section is Section.Archive or Section.Trash) { _section = Section.Notes; BuildNav(); }
         Go(_section, _label);
-        Open(Store.Create(checklist, _label));
+        var note = Store.Create(checklist, _label);
+        if (_settings.NoteColour != "default") note.Color = _settings.NoteColour;
+        Open(note);
         TitleBox.Focus(FocusState.Programmatic);
     }
 
@@ -485,7 +522,7 @@ public sealed partial class MainWindow : Window
             var at = Math.Max(0, _shown.ToList().FindIndex(r => r.Note == note));
             if (!Leave()) return false;
             Refresh();
-            if (_shown.Count > 0) Open(_shown[Math.Min(at, _shown.Count - 1)].Note); else Shut();
+            OpenAt(at);
         }
         else { Refresh(); if (note == _note) ShowState(); }
         return true;
@@ -515,7 +552,7 @@ public sealed partial class MainWindow : Window
     {
         if (!Store.Notes.Contains(note) || !Try(() => Store.PutBack(note, pinned, archived))) return;
         Refresh();
-        if (InSection(note)) Open(note);
+        if (InSection(note) && _settings.NoteBeside) Open(note);
     }
 
     internal async Task DeleteForever(Note note)
@@ -529,7 +566,7 @@ public sealed partial class MainWindow : Window
         if (!Try(() => Store.DeleteForever(new[] { note }))) return;
         if (note != _note) { Refresh(); return; }
         Shut(); Refresh();
-        if (_shown.Count > 0) Open(_shown[Math.Min(at, _shown.Count - 1)].Note);
+        OpenAt(at);
     }
 
     private async void OnEmptyTrash(object sender, RoutedEventArgs e)
@@ -544,7 +581,7 @@ public sealed partial class MainWindow : Window
     {
         if (!Try(() => { Store.Save(note); note = Store.Duplicate(note); })) return;
         Refresh();
-        Open(note);
+        if (_settings.NoteBeside || Reading) Open(note);
     }
 
     private void Tint() => Paper.Background = (_note != null ? Palette.Brush(_note.Color, Dark) : null) ?? Themed("SheetBrush");

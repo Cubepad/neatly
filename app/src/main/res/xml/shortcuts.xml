@@ -9,7 +9,7 @@
         <intent
             android:action="com.example.neatly.NEW_NOTE"
             android:targetClass="com.example.neatly.MainActivity"
-            android:targetPackage="com.example.neatly" />
+            android:targetPackage="io.github.cubepad.neatly" />
     </shortcut>
     <shortcut
         android:enabled="true"
@@ -20,6 +20,6 @@
         <intent
             android:action="com.example.neatly.NEW_CHECKLIST"
             android:targetClass="com.example.neatly.MainActivity"
-            android:targetPackage="com.example.neatly" />
+            android:targetPackage="io.github.cubepad.neatly" />
     </shortcut>
 </shortcuts>

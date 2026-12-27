@@ -182,6 +182,65 @@ internal static class WindowCheck
             Check("everything is there after closing and reopening", expected, Contents(window).Replace(lisbon.UpdatedAt.ToString(), ""));
             Check("including the last edit", true, window.Notes!.Notes.Any(n => n.Title == "Last words"));
 
+            // Settings, and sharing the window between the cards and the open note.
+            var choices = window.Choices; var root = (FrameworkElement)window.Content; var scale = root.XamlRoot.RasterizationScale;
+            async Task Size(int w) { window.AppWindow.Resize(new((int)(w * scale), (int)(800 * scale))); await Task.Delay(300); }
+            await Size(1240);
+            Check("two columns of cards, with the note beside them", (2, true, true), (window.Columns, window.ListShown, window.NoteShown));
+            var half = window.NoteWidth;
+            choices.NoteShare = 650; window.LayOut(); await Task.Delay(150);
+            Check("a wider note leaves room for one column", (1, true), (window.Columns, window.NoteWidth > half + 100));
+            choices.NoteShare = 5; Check("the note can't be made too narrow", Settings.LeastShare, choices.NoteShare);
+            choices.NoteShare = 500; window.LayOut(); window.NoteTitle.Text = "Ten days in Lisbon"; await Task.Delay(200);
+            var oneLine = window.NoteTitle.ActualHeight;
+            await Size(1600); await Size(1240);
+            Check("the title stays one line tall when the window shrinks", oneLine, window.NoteTitle.ActualHeight);
+            window.NoteTitle.Text = "Ten long days in Lisbon in spring"; choices.NoteShare = 300; window.LayOut(); await Task.Delay(200);
+            Check("a long title wraps in a narrow note", true, window.NoteTitle.ActualHeight > oneLine + 20);
+            choices.NoteShare = 700; window.LayOut(); await Task.Delay(200);
+            Check("and goes back to one line in a wide one", oneLine, window.NoteTitle.ActualHeight);
+            choices.NoteShare = 500; await Size(860); await Size(1240);
+            Check("it goes back to half", (2, half), (window.Columns, window.NoteWidth));
+            choices.Cards = CardLayout.One; window.LayOut(); Check("one column", 1, window.Columns);
+            choices.Cards = CardLayout.Fill; window.LayOut();
+
+            var openBefore = window.OpenNote!; window.NoteTitle.Text = "Typed just before hiding"; await Task.Delay(30);
+            window.PutBeside(false); await Task.Delay(200);
+            Check("hiding the note saves it and leaves only cards", (true, false, (Neatly.Core.Note?)null, false, "Typed just before hiding"), (window.ListShown, window.NoteShown, window.OpenNote, openBefore.Dirty, openBefore.Title));
+            Check("more columns fit", true, window.Columns > 2);
+            window.Open(openBefore); await Task.Delay(150);
+            Check("a note opens over the list", (false, true, openBefore), (window.ListShown, window.NoteShown, window.OpenNote));
+            window.GoBack(); await Task.Delay(150);
+            Check("and closes again", (true, false, (Neatly.Core.Note?)null), (window.ListShown, window.NoteShown, window.OpenNote));
+            window.New(false); await Task.Delay(100); var before = window.Notes!.Notes.Count; window.GoBack(); await Task.Delay(100);
+            Check("going back from an empty note removes it", before - 1, window.Notes.Notes.Count);
+            window.Open(openBefore); window.Trash(openBefore); await Task.Delay(100);
+            Check("trashing it goes back to the list", (true, (Neatly.Core.Note?)null), (window.ListShown, window.OpenNote));
+            window.UndoLast(); await Task.Delay(100);
+            window.PutBeside(true); await Task.Delay(150);
+            Check("showing it again opens a note", (true, true, true), (window.ListShown, window.NoteShown, window.OpenNote != null));
+            choices.Cards = CardLayout.Two; window.LayOut();
+
+            string Accent() => ((Microsoft.UI.Xaml.Media.SolidColorBrush)Palette.Theme("AccentFillColorDefaultBrush", dark: false)!).Color.ToString();
+            var teal = Accent(); var text = e.Text;
+            foreach (var theme in Themes.All) { choices.Colours = theme; window.ApplyColours(); await Task.Delay(60); }
+            Check("changing theme keeps the text", text, e.Text);
+            choices.Colours = Themes.Find("Ember"); window.ApplyColours();
+            Check("and changes Windows' own accent colour", true, Accent() != teal);
+            choices.TextSize = 130; window.ApplyTextSize(); await Settle();
+            Check("larger text keeps the text", text, e.Text);
+            choices.NoteColour = "mint"; window.New(false); await Task.Delay(100);
+            Check("new notes start in the chosen colour", "mint", window.OpenNote!.Color);
+            choices.TrashDays = 7; window.ApplyTrashDays();
+            window.ShowSettings(true); await Task.Delay(150);
+            Check("a note isn't saved just for having a colour", false, window.OpenNote is { IsBlank: false });
+            window.ShowSettings(false);
+            window.RequestClose(); await Task.Delay(300);
+            window = Start(folder); e = window.TextEditor; choices = window.Choices; await Task.Delay(300);
+            Check("settings are remembered", ("Ember", 130, "mint", 7, 7), (choices.Colours.Key, choices.TextSize, choices.NoteColour, choices.TrashDays, window.Notes!.TrashDays));
+            choices.Colours = Themes.All[0]; choices.TextSize = 100; choices.NoteColour = "default"; window.ApplyColours(); window.ApplyTextSize();
+            Check("and the first theme comes back exactly", teal, Accent());
+
             // A year-long journal: styling must keep up with typing.
             window.New(false); await Task.Delay(100);
             var big = string.Concat(Enumerable.Repeat("## Day\n- **bold** item with ==high== and [[Link]]\nPlain line of text here, see a.com.\n", 2000));

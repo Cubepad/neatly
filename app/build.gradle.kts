@@ -14,7 +14,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.neatly"
+        applicationId = "io.github.cubepad.neatly"
         minSdk = 33
         targetSdk = 37
         versionCode = 1

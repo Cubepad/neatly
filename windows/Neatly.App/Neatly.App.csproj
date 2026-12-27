@@ -18,6 +18,8 @@
     <Nullable>enable</Nullable>
     <!-- Lets CsWinRT generate the code that hands our lists to Windows. Without it, trimmed builds crash at startup. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- -p:WithChecks=true puts the checks described in the README into a release build. -->
+    <DefineConstants Condition="'$(WithChecks)' == 'true'">$(DefineConstants);DEBUG</DefineConstants>
   </PropertyGroup>
 
 

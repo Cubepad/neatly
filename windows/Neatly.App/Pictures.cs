@@ -71,8 +71,23 @@ internal static class Pictures
             window.Open(lake); await Both("photo");
             window.Open(paint); await Shot("done");
             window.ShowSync(true); await Both("sync"); window.ShowSync(false);
+            window.ShowSettings(true); await Both("settings");
+            window.ScrollSettings(700); await Shot("settings-2"); window.ScrollSettings(1500); await Shot("settings-3");
+            window.ShowSettings(false);
             window.Open(trip); Size(860, 600); await Both("small");
             Size(1600, 1000); await Shot("large");
+            window.Choices.Cards = CardLayout.One; window.LayOut(); Size(1240, 800); await Task.Delay(600); await Shot("one-column");
+            window.PutBeside(false); window.Choices.Cards = CardLayout.Fill; window.LayOut(); await Both("hidden");
+            window.Open(trip); await Shot("reading"); window.GoBack();
+            window.PutBeside(true); window.Choices.Cards = CardLayout.Two; window.LayOut(); window.Open(trip);
+            foreach (var theme in Themes.All)
+            {
+                window.Choices.Colours = theme; window.ApplyColours();
+                if (theme.Key is "Neatly") continue;
+                await Both("theme-" + theme.Key);
+            }
+            window.Choices.Colours = Themes.Find("Ocean"); window.Choices.PureBlack = true; window.Choices.Mode = ElementTheme.Dark; window.ApplyColours(); await Shot("black");
+            window.ShowSettings(true); await Shot("settings-black");
             window.RequestClose();
         }
         catch (Exception ex) { await File.WriteAllTextAsync(Path.Combine(to, "problem.txt"), ex.ToString()); }

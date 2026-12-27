@@ -2,6 +2,7 @@
 <!--
     Neatly's look: the colours of its default theme on Android (Palettes.kt), and its two typefaces.
     Corners are left to Windows: ControlCornerRadius for controls, OverlayCornerRadius for cards, the open note and bars.
+    These are only the starting colours: Themes.cs changes them when another theme is chosen.
     In high contrast Windows' own colours are used throughout.
 -->
 <ResourceDictionary
@@ -154,5 +155,25 @@
     <Style x:Key="BigTitleText" TargetType="TextBlock" BasedOn="{StaticResource TitleText}">
         <Setter Property="FontSize" Value="28" />
         <Setter Property="CharacterSpacing" Value="-10" />
+    </Style>
+
+    <!-- The Settings and Sync pages. -->
+    <!-- Rows that belong together share one panel. -->
+    <Style x:Key="RowPanel" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource HoverBrush}" />
+        <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+        <Setter Property="Padding" Value="20,4" />
+    </Style>
+    <Style x:Key="SettingRow" TargetType="Grid">
+        <Setter Property="Padding" Value="0,14" />
+        <Setter Property="ColumnSpacing" Value="18" />
+    </Style>
+    <Style x:Key="StepNumber" TargetType="TextBlock" BasedOn="{StaticResource TitleText}">
+        <Setter Property="Width" Value="24" />
+        <Setter Property="Foreground" Value="{ThemeResource TealBrush}" />
+    </Style>
+    <Style x:Key="HeadingText" TargetType="TextBlock" BasedOn="{StaticResource TitleText}">
+        <Setter Property="FontSize" Value="18" />
+        <Setter Property="Margin" Value="0,28,0,10" />
     </Style>
 </ResourceDictionary>

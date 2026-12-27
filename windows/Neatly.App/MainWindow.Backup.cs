@@ -8,7 +8,7 @@ namespace NeatlyApp;
 /// <summary>Backups, in the same format as the Android app's.</summary>
 public sealed partial class MainWindow
 {
-    private async Task PickBackup()
+    internal async Task PickBackup()
     {
         var picker = new FileOpenPicker(AppWindow.Id) { FileTypeFilter = { ".neatly", ".json" } };
         if (await picker.PickSingleFileAsync() is { } file) await RestoreBackup(file.Path);
@@ -44,7 +44,7 @@ public sealed partial class MainWindow
         if (done) Say(count switch { 0 => "Everything in this backup is already here", 1 => "1 note restored", _ => $"{count} notes restored" });
     }
 
-    private async Task SaveBackup()
+    internal async Task SaveBackup()
     {
         SaveNow();
         var picker = new FileSavePicker(AppWindow.Id) { SuggestedFileName = $"Neatly backup {DateTime.Now:yyyy-MM-dd}" };

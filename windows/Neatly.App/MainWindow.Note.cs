@@ -44,6 +44,7 @@ public sealed partial class MainWindow
         if (!text) BuildChecklist(note);
         else if (!Editor.Load(note.Content, note.IsTrashed)) Tell(InfoBarSeverity.Warning, "This note has characters this editor can't show exactly, so it's read-only here.");
         _loading = false;
+        LayOut();
         ShowState();
         Refresh(); // An empty note we just left is gone.
         if (NoteList.SelectedItem != null) NoteList.ScrollIntoView(NoteList.SelectedItem);
@@ -137,6 +138,7 @@ public sealed partial class MainWindow
         BuildPhotos();
         Empty.Visibility = Visibility.Visible;
         Tint();
+        LayOut();
     }
 
     private void Changed()
@@ -368,7 +370,7 @@ public sealed partial class MainWindow
         {
             var (item, index) = (items[n], n);
             var check = new CheckBox { Padding = new(8, 6, 0, 0), IsChecked = item.Checked, IsEnabled = !note.IsTrashed, MinWidth = 0, Margin = new(item.Indent * 28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
-            var box = new TextBox { Text = item.Text, IsReadOnly = note.IsTrashed, PlaceholderText = "List item", Style = (Style)Root.Resources["PlainTextBox"], FontSize = 16, Opacity = item.Checked ? 0.55 : 1 };
+            var box = new TextBox { Text = item.Text, IsReadOnly = note.IsTrashed, PlaceholderText = "List item", Style = (Style)Root.Resources["PlainTextBox"], FontSize = 16 * _settings.TextSize / 100.0, Opacity = item.Checked ? 0.55 : 1 };
             AutomationProperties.SetName(box, "List item");
             AutomationProperties.SetName(check, item.Text.Length > 0 ? item.Text : "List item");
             check.Click += (_, _) => { item.Checked = check.IsChecked == true; box.Opacity = item.Checked ? 0.55 : 1; Changed(); };

@@ -30,16 +30,16 @@ public sealed partial class SyncPage : UserControl
     /// <summary>One of the numbered steps.</summary>
     private Grid Step(string number, string title, string text)
     {
-        var mark = new TextBlock { Text = number, Style = (Style)Resources["StepNumber"] };
+        var mark = new TextBlock { Text = number, Style = Look("StepNumber") };
         var words = new StackPanel { Spacing = 4, Children = { new TextBlock { Text = title, Style = Look("TitleText") }, new TextBlock { Text = text, Style = Look("QuietText") } } };
         Grid.SetColumn(words, 1);
-        return new() { Style = (Style)Resources["Row"], ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) } }, Children = { mark, words } };
+        return new() { Style = Look("SettingRow"), ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) } }, Children = { mark, words } };
     }
 
     /// <summary>A device or a setting, perhaps with a button.</summary>
     private Grid Row(string glyph, string title, string text, string? button = null, Func<Task>? click = null)
     {
-        var row = new Grid { Style = (Style)Resources["Row"], ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) }, new() { Width = GridLength.Auto } } };
+        var row = new Grid { Style = Look("SettingRow"), ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) }, new() { Width = GridLength.Auto } } };
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = title, Style = Look("BodyText"), FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold }, new TextBlock { Text = text, Style = Look("QuietText") } } };
         Grid.SetColumn(words, 1);
         row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, VerticalAlignment = VerticalAlignment.Center }); row.Children.Add(words);

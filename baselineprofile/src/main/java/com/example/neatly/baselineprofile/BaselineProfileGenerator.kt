@@ -13,7 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /** The profiling build has its own app id (see app/build.gradle.kts), so it never touches your notes. */
-private const val PACKAGE = "com.example.neatly.profile"
+private const val PACKAGE = "io.github.cubepad.neatly.profile"
 
 /**
  * Writes the app's baseline profile from a real run. With a device connected (API 33+):

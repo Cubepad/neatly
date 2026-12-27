@@ -74,10 +74,17 @@ public sealed partial class NoteEditor : UserControl
         _box.SizeChanged += first = (_, _) =>
         {
             _box.SizeChanged -= first;
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _formats.Clear(); Recolour(); });
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ShowAgain);
         };
-        _box.ActualThemeChanged += (_, _) => { _formats.Clear(); Recolour(); };
+        _box.ActualThemeChanged += (_, _) => ShowAgain();
     }
+
+    private float _scale = 1;
+    /// <summary>Makes the text larger or smaller than normal.</summary>
+    public void SetScale(float scale) { if (scale != _scale) { _scale = scale; ShowAgain(); } }
+
+    /// <summary>Styles all of the text afresh, because the colours or sizes it uses have changed.</summary>
+    public void ShowAgain() { _formats.Clear(); Recolour(); }
 
     internal RichEditBox Box => _box;
     internal TextValue Value => _value;
@@ -516,9 +523,6 @@ public sealed partial class NoteEditor : UserControl
         return pos > 0 && _value.Text[pos - 1] != '\n' ? formats[pos - 1] & ~(1 << (int)Fmt.Bullet) : 0;
     }
 
-    private Color Resource(string key, Color fallback) => _box.ActualTheme == ElementTheme.Dark == (Application.Current.RequestedTheme == ApplicationTheme.Dark)
-        && Application.Current.Resources.TryGetValue(key, out var v) && v is SolidColorBrush b ? b.Color : fallback;
-
     private const string CodeFont = "Cascadia Mono";
     private readonly record struct Appearance(bool Bold, bool Italic, bool Underline, bool Strike, bool Mono, float Size, Color Text, Color? Back);
 
@@ -527,8 +531,8 @@ public sealed partial class NoteEditor : UserControl
         bool Has(Fmt f) => (look.Formats & (1 << (int)f)) != 0;
         var dark = _box.ActualTheme == ElementTheme.Dark;
         static Color Grey(byte v) => Color.FromArgb(255, v, v, v);
-        var accent = Resource("AccentTextFillColorPrimaryBrush", dark ? Color.FromArgb(255, 129, 252, 232) : Color.FromArgb(255, 10, 96, 86));
-        var size = BaseSize * (Has(Fmt.Heading) ? 1.45f : Has(Fmt.Subheading) ? 1.2f : 1f) * (Has(Fmt.Code) ? 0.92f : 1f);
+        var accent = (Palette.Theme("AccentTextFillColorPrimaryBrush", dark) as SolidColorBrush)?.Color ?? Grey(dark ? (byte)255 : (byte)27);
+        var size = BaseSize * _scale * (Has(Fmt.Heading) ? 1.45f : Has(Fmt.Subheading) ? 1.2f : 1f) * (Has(Fmt.Code) ? 0.92f : 1f);
         return new(
             Bold: Has(Fmt.Bold) || Has(Fmt.Heading) || Has(Fmt.Subheading) || Has(Fmt.Numbered) || Has(Fmt.NoteLink),
             Italic: Has(Fmt.Italic) || Has(Fmt.Quote),

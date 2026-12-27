@@ -416,7 +416,7 @@ public sealed class Syncer
         });
 
         // The longest time any device wants. If one can't be read, wait.
-        if (scan.Devices.All(d => d.TrashDays != null)) report.ChangedNotes.UnionWith(_store.PurgeTrash(scan.Devices.Select(d => d.TrashDays!.Value).Append(NoteStore.TrashDays).Max()));
+        if (scan.Devices.All(d => d.TrashDays != null)) report.ChangedNotes.UnionWith(_store.PurgeTrash(scan.Devices.Select(d => d.TrashDays!.Value).Append(_store.TrashDays).Max()));
         return changes;
     }
 
@@ -642,7 +642,7 @@ public sealed class Syncer
             _state = _state with { Writes = _state.Writes + 1, WroteAt = _clock() };
             changes.DeviceJson = Encoding.UTF8.GetBytes(new JsonObject
             {
-                ["format"] = 1, ["name"] = _state.Name, ["app"] = "windows", ["appVersion"] = _version, ["trashDays"] = NoteStore.TrashDays, ["writes"] = _state.Writes, ["wroteAt"] = _state.WroteAt,
+                ["format"] = 1, ["name"] = _state.Name, ["app"] = "windows", ["appVersion"] = _version, ["trashDays"] = _store.TrashDays, ["writes"] = _state.Writes, ["wroteAt"] = _state.WroteAt,
             }.ToJsonString());
         }
     }

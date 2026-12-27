@@ -3,27 +3,6 @@
     x:Class="NeatlyApp.SyncPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <UserControl.Resources>
-        <!-- Rows that belong together share one panel. -->
-        <Style x:Key="Panel" TargetType="Border">
-            <Setter Property="Background" Value="{ThemeResource HoverBrush}" />
-            <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
-            <Setter Property="Padding" Value="20,4" />
-        </Style>
-        <Style x:Key="Row" TargetType="Grid">
-            <Setter Property="Padding" Value="0,14" />
-            <Setter Property="ColumnSpacing" Value="18" />
-        </Style>
-        <Style x:Key="StepNumber" TargetType="TextBlock" BasedOn="{StaticResource TitleText}">
-            <Setter Property="Width" Value="24" />
-            <Setter Property="Foreground" Value="{ThemeResource TealBrush}" />
-        </Style>
-        <Style x:Key="Heading" TargetType="TextBlock" BasedOn="{StaticResource TitleText}">
-            <Setter Property="FontSize" Value="18" />
-            <Setter Property="Margin" Value="0,28,0,10" />
-        </Style>
-    </UserControl.Resources>
-
     <Border Background="{ThemeResource SheetBrush}" CornerRadius="{ThemeResource OverlayCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}">
         <ScrollViewer>
             <StackPanel MaxWidth="760" Padding="40,36,40,40">
@@ -54,10 +33,10 @@
                         <Button x:Name="NowButton" Grid.Column="2" Content="Sync now" Style="{StaticResource AccentButtonStyle}" Padding="18,8" VerticalAlignment="Center" Click="OnNow" />
                     </Grid>
                     <InfoBar x:Name="Notice" IsClosable="False" Margin="0,8,0,0" />
-                    <TextBlock Text="Other devices" Style="{StaticResource Heading}" AutomationProperties.HeadingLevel="Level2" />
-                    <Border Style="{StaticResource Panel}"><StackPanel x:Name="Devices" /></Border>
-                    <TextBlock Text="This PC" Style="{StaticResource Heading}" AutomationProperties.HeadingLevel="Level2" />
-                    <Border Style="{StaticResource Panel}"><StackPanel x:Name="Here" /></Border>
+                    <TextBlock Text="Other devices" Style="{StaticResource HeadingText}" AutomationProperties.HeadingLevel="Level2" />
+                    <Border Style="{StaticResource RowPanel}"><StackPanel x:Name="Devices" /></Border>
+                    <TextBlock Text="This PC" Style="{StaticResource HeadingText}" AutomationProperties.HeadingLevel="Level2" />
+                    <Border Style="{StaticResource RowPanel}"><StackPanel x:Name="Here" /></Border>
                 </StackPanel>
 
                 <TextBlock Text="Notes, checklists, photos, labels and reminders sync. Locked notes don't: they stay on the device where you locked them."

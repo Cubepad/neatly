@@ -28,14 +28,24 @@ internal static class Palette
     }
 
     /// <summary>A brush from Theme.xaml or Windows' own, for this window's theme. Resources looked up in code follow the app's.</summary>
-    public static Brush? Theme(string key, bool dark)
+    public static Brush? Theme(string key, bool dark, bool evenInHighContrast = false)
     {
         foreach (var from in Application.Current.Resources.MergedDictionaries.Reverse())
-            if (from.ThemeDictionaries.TryGetValue(HighContrast ? "HighContrast" : dark ? "Default" : "Light", out var d) && d is ResourceDictionary r && r.TryGetValue(key, out var b)) return b as Brush;
+            if (from.ThemeDictionaries.TryGetValue(HighContrast && !evenInHighContrast ? "HighContrast" : dark ? "Default" : "Light", out var d) && d is ResourceDictionary r && r.TryGetValue(key, out var b)) return b as Brush;
         return null;
     }
 
-    private static Color Tone(double hue, double chroma, double tone)
+    /// <summary>A colour's hue and chroma: the reverse of <see cref="Tone"/>.</summary>
+    public static (double Hue, double Chroma) HueOf(Color c)
+    {
+        static double Linear(byte v) => v / 255.0 is var x && x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4);
+        double r = Linear(c.R), g = Linear(c.G), b = Linear(c.B);
+        double l = Math.Cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.Cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.Cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        double x = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, y = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+        return (Math.Atan2(y, x) * 180 / Math.PI, Math.Min(Math.Sqrt(x * x + y * y), 0.17));
+    }
+
+    public static Color Tone(double hue, double chroma, double tone)
     {
         var l = (tone + 16) / 116; var h = hue * Math.PI / 180;
         var rgb = Rgb(l, chroma * Math.Cos(h), chroma * Math.Sin(h));

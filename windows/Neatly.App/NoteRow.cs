@@ -33,11 +33,20 @@ public sealed partial class RowItem(string text, bool done, int indent)
     public Windows.UI.Text.TextDecorations Line { get; } = done ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None;
 }
 
+/// <summary>How much a card shows. It depends on Settings and on whether cards sit side by side.</summary>
+internal readonly record struct CardLook(int Lines, int Items, int TitleLines, int Labels, double PhotoHeight);
+
 /// <summary>How a note looks in the list.</summary>
 public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> loadPhoto) : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
     public Note Note { get; } = note;
+
+    internal static CardLook Look { get; set; } = new(5, 5, 2, 2, 136);
+    public int Lines => Look.Lines;
+    /// <summary>With nothing below it, the title is the note, so it gets the room.</summary>
+    public int TitleLines => Preview.Length == 0 && _items.Count == 0 && Note.Photos.Count == 0 ? Math.Max(2, Look.Lines - 1) : Look.TitleLines;
+    public double PhotoHeight => Look.PhotoHeight;
 
     public string Title { get; private set; } = "";
     public string Preview { get; private set; } = "";
@@ -91,6 +100,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     private List<(string, bool Checked, int Indent)> _items = [];
     private string _left = "", _count = "";
     private List<string> _labels = [];
+    private int _most;
 
     public void Update(NoteStore store, bool dark)
     {
@@ -98,7 +108,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
         var items = Note.Items;
         var body = Note.IsChecklist
             ? string.Join(", ", items.Where(i => !i.Checked && i.Text.Length > 0).Select(i => i.Text).Take(8))
-            : RichText.Strip(Note.Content.Length > 300 ? Note.Content[..300] : Note.Content);
+            : RichText.Strip(Note.Content.Length > 900 ? Note.Content[..900] : Note.Content);
         Title = Note.Title.Trim().Length > 0 ? Line(Note.Title) : body.Trim().Length > 0 ? Line(body.TrimStart().Split('\n')[0]) : Note.Photos.Count > 0 ? (Note.Photos.Count == 1 ? "Photo" : $"{Note.Photos.Count} photos") : Note.IsChecklist ? "New checklist" : "New note";
         var lines = body.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0);
         Preview = Note.IsChecklist ? "" : string.Join('\n', Note.Title.Trim().Length > 0 ? lines : lines.Skip(1));
@@ -113,11 +123,11 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
         Done = written.Count > 0 && ticked == written.Count ? "Done!" : $"{ticked}/{written.Count}";
         _left = Note.IsChecklist ? Line(body) : "";
         _count = HasItems == Visibility.Visible ? $"{ticked} of {written.Count} done" : "";
-        var shown = written.Where(i => !i.Checked).Concat(written.Where(i => i.Checked)).Take(4).Select(i => (Line(i.Text), i.Checked, i.Indent)).ToList();
+        var shown = written.Where(i => !i.Checked).Concat(written.Where(i => i.Checked)).Take(Look.Items).Select(i => (Line(i.Text), i.Checked, i.Indent)).ToList();
         if (!shown.SequenceEqual(_items)) { _items = shown; Items = [.. shown.Select(i => new RowItem(i.Item1, i.Checked, i.Indent))]; }
 
         var labels = Note.LabelIds.Select(l => store.LabelById(l)?.Name).OfType<string>().ToList();
-        if (!labels.SequenceEqual(_labels)) { _labels = labels; Labels = labels.Count > 2 ? [labels[0], $"+{labels.Count - 1}"] : [.. labels]; }
+        if (!labels.SequenceEqual(_labels) || _most != Look.Labels) { (_labels, _most) = (labels, Look.Labels); Labels = labels.Count > _most ? [labels[0], $"+{labels.Count - 1}"] : [.. labels]; }
         HasPreview = Preview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Pinned = Note.IsPinned ? Visibility.Visible : Visibility.Collapsed;
         Fill = Palette.Brush(Note.Color, dark) ?? Palette.Theme("CardBrush", dark);
