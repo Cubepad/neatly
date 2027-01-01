@@ -3,8 +3,10 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Windows.Storage.Pickers;
 using Neatly.Core;
@@ -37,7 +39,8 @@ public sealed partial class MainWindow
         {
             var (name, index) = (names[i], i);
             var image = new Image { Height = PhotoHeight, MaxWidth = 480, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
-            var b = new Button { Content = image, Padding = new(0), Height = PhotoHeight + 2, MinWidth = 72, Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
+            var small = (CornerRadius)Application.Current.Resources["OverlayCornerRadius"];
+            var b = new Button { Content = new Border { CornerRadius = small, Child = image }, CornerRadius = small, Padding = new(0), Height = PhotoHeight + 2, MinWidth = 72, Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
             AutomationProperties.SetName(b, $"Photo {i + 1} of {names.Count}");
             b.Click += (_, _) => ShowPhoto(note, index);
             var menu = new MenuFlyout();
@@ -58,7 +61,7 @@ public sealed partial class MainWindow
 
     private async Task Fill(Image image, Button button, string name)
     {
-        if (await Decode(name, (int)(PhotoHeight * (Root.XamlRoot?.RasterizationScale ?? 1))) is { } bitmap) { image.Source = bitmap; return; }
+        if (await Decode(name, (int)(PhotoHeight * (Root.XamlRoot?.RasterizationScale ?? 1))) is { } bitmap) { image.Source = bitmap; Motion.Fade(image); return; }
         button.Content = NoPhoto();
         button.Style = (Style)Application.Current.Resources["DefaultButtonStyle"];
         button.IsEnabled = !_sync.On;
@@ -73,12 +76,12 @@ public sealed partial class MainWindow
     };
 
     /// <summary>Null if the photo isn't here or Windows can't show it.</summary>
-    internal async Task<BitmapImage?> Decode(string name, int height = 0)
+    internal async Task<BitmapImage?> Decode(string name, int height = 0, int width = 0)
     {
         if (await Task.Run(() => Store.Photos.Read(name)) is not { } bytes) return null;
         try
         {
-            var bitmap = new BitmapImage { DecodePixelHeight = height };
+            var bitmap = new BitmapImage { DecodePixelHeight = height, DecodePixelWidth = width };
             await bitmap.SetSourceAsync(new MemoryStream(bytes).AsRandomAccessStream());
             return bitmap;
         }
@@ -95,33 +98,99 @@ public sealed partial class MainWindow
 
     // ---- Full size -----------------------------------------------------------------------------
 
+    private FlipView? Viewed => Viewer.Children[0] as FlipView;
+
     internal void ShowPhoto(Note note, int index)
     {
+        CloseViewer();
+        var names = note.Photos.ToList();
         var flip = new FlipView { Background = null };
-        foreach (var name in note.Photos)
+        var lift = Lift("photo", ThumbOf(index)); // The photo grows from where it was.
+        foreach (var _ in names)
         {
             var image = new Image { Stretch = Stretch.Uniform, Margin = new(48) };
-            AutomationProperties.SetName(image, $"Photo {flip.Items.Count + 1} of {note.Photos.Count}");
-            var page = new Grid { Children = { image } };
-            flip.Items.Add(page);
-            async Task Load() { if (await Decode(name) is { } b) image.Source = b; else page.Children[0] = NoPhoto(); }
-            _ = Load();
+            AutomationProperties.SetName(image, $"Photo {flip.Items.Count + 1} of {names.Count}");
+            flip.Items.Add(new Grid { Children = { image } });
         }
         flip.SelectedIndex = index;
+
+        // Only this photo and the ones either side, because each takes a lot of memory at full size.
+        var loaded = new HashSet<int>();
+        async Task Load(int i, ConnectedAnimation? grow = null)
+        {
+            if (i < 0 || i >= names.Count || !loaded.Add(i)) return;
+            var page = (Grid)flip.Items[i];
+            var photo = await Decode(names[i]);
+            if (Viewed != flip || !loaded.Contains(i)) { grow?.Cancel(); return; }
+            if (photo == null) { page.Children[0] = NoPhoto(); page.Children[0].SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center); grow?.Cancel(); return; }
+            var image = (Image)page.Children[0];
+            image.Source = photo;
+            if (grow == null) return;
+            flip.UpdateLayout();
+            if (flip.SelectedIndex == i) grow.TryStart(image); else grow.Cancel();
+        }
+        void Turned()
+        {
+            var at = flip.SelectedIndex;
+            if (at < 0) return;
+            foreach (var i in loaded.Where(i => Math.Abs(i - at) > 2).ToList()) if (((Grid)flip.Items[i]).Children[0] is Image far) { far.Source = null; loaded.Remove(i); }
+            for (var i = at - 1; i <= at + 1; i++) _ = Load(i);
+            ViewerCount.Visibility = names.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            ViewerCountText.Text = $"{at + 1} of {names.Count}";
+        }
+
         Viewer.Children.Insert(0, flip);
         Viewer.Visibility = Visibility.Visible;
-        flip.Tapped += (_, e) => { if (e.OriginalSource is not Image) CloseViewer(); };
-        flip.Focus(FocusState.Programmatic);
+        Motion.Fade(Viewer);
+        _ = Load(index, lift);
+        Turned();
+        flip.SelectionChanged += (_, _) => Turned();
+        flip.Tapped += (_, e) => { if (IsOutside(e.OriginalSource, flip)) CloseViewer(); };
+        flip.Loaded += (_, _) => flip.Focus(FocusState.Programmatic); // It can't have the keyboard until it's on the screen.
     }
 
+    /// <summary>Whether a click was in the space around the photo, rather than on it or on one of the arrows.</summary>
+    private static bool IsOutside(object clicked, FlipView flip)
+    {
+        for (var e = clicked as DependencyObject; e != null && e != flip; e = VisualTreeHelper.GetParent(e)) if (e is Image or ButtonBase) return false;
+        return true;
+    }
+
+    private UIElement? ThumbOf(int index) => PhotoStrip.Children.ElementAtOrDefault(index) is Button { Content: Border { Child: Image { Source: not null } image } } ? image : null;
+
     private void OnCloseViewer(object sender, RoutedEventArgs e) => CloseViewer();
-    private void OnViewerKey(object sender, KeyRoutedEventArgs e) { if (e.Key == VirtualKey.Escape) { e.Handled = true; CloseViewer(); } }
+    private void OnViewerKey(object sender, KeyRoutedEventArgs e) => e.Handled = ViewerKey(e.Key);
+
+    internal bool ViewerKey(VirtualKey key)
+    {
+        if (Viewed is not { } flip) return false;
+        var last = flip.Items.Count - 1;
+        switch (key)
+        {
+            case VirtualKey.Escape: CloseViewer(); return true;
+            case VirtualKey.Left or VirtualKey.Up or VirtualKey.PageUp: flip.SelectedIndex = Math.Max(0, flip.SelectedIndex - 1); return true;
+            case VirtualKey.Right or VirtualKey.Down or VirtualKey.PageDown: flip.SelectedIndex = Math.Min(last, flip.SelectedIndex + 1); return true;
+            case VirtualKey.Home: flip.SelectedIndex = 0; return true;
+            case VirtualKey.End: flip.SelectedIndex = last; return true;
+            default: return false;
+        }
+    }
+
     internal void CloseViewer()
     {
-        if (Viewer.Visibility == Visibility.Collapsed) return;
+        if (Viewed is not { } flip) return;
+        var at = flip.SelectedIndex;
+        if (PhotoStrip.Children.ElementAtOrDefault(at) is Button b)
+        {
+            b.StartBringIntoView(new() { AnimationDesired = false }); // It may not be the one you opened.
+            PhotoScroll.UpdateLayout();
+        }
+        var thumb = ThumbOf(at);
+        var lift = thumb != null && (flip.SelectedItem as Grid)?.Children[0] is Image { Source: not null } seen ? Lift("photoBack", seen) : null;
         Viewer.Visibility = Visibility.Collapsed;
-        Viewer.Children.RemoveAt(0);
-        PhotoStrip.Children.OfType<Button>().FirstOrDefault()?.Focus(FocusState.Programmatic);
+        Viewer.Children.Remove(flip);
+        lift?.TryStart(thumb!);
+        (PhotoStrip.Children.ElementAtOrDefault(at) as Button)?.Focus(FocusState.Programmatic);
     }
 
     // ---- Adding, removing and saving -------------------------------------------------------------

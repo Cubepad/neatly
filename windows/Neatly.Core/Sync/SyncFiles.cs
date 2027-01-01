@@ -175,6 +175,7 @@ public sealed class DiskFolder(string root) : ISyncFolder
     public void Write(string path, byte[] data)
     {
         var file = At(path);
+        if (!Exists) throw new DirectoryNotFoundException(); // Moved or deleted. Making it again would hide that.
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temp = file + ".tmp";
         using (var f = new FileStream(temp, FileMode.Create)) { f.Write(data); f.Flush(flushToDisk: true); }

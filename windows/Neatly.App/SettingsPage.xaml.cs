@@ -26,8 +26,8 @@ public sealed partial class SettingsPage : UserControl
         _filling = true;
         foreach (var p in (StackPanel[])[Colours, Layout, Writing, Notes]) p.Children.Clear();
 
-        Colours.Children.Add(Row("\uE706", "Light or dark", "Follow Windows, or always use one.", Choice(["Same as Windows", "Light", "Dark"], (int)_settings.Mode, i => { _settings.Mode = (ElementTheme)i; _window.ApplyColours(); })));
-        Colours.Children.Add(Row("\uE708", "Pure black", "Use a black background in the dark theme.", Switch(_settings.PureBlack, on => { _settings.PureBlack = on; _window.ApplyColours(); })));
+        Colours.Children.Add(Row("\uE706", "Light or dark", "Follow Windows, or always use one.", Choice(["Same as Windows", "Light", "Dark"], (int)_settings.Mode, i => { _settings.Mode = (ElementTheme)i; _ = _window.ChangeColours(Colours); })));
+        Colours.Children.Add(Row("\uE708", "Pure black", "Use a black background in the dark theme.", Switch(_settings.PureBlack, on => { _settings.PureBlack = on; _ = _window.ChangeColours(Colours); })));
 
         var share = Amount(Settings.LeastShare / 10, Settings.MostShare / 10, 5, _settings.NoteShare / 10, v => $"{v}%", v => { _settings.NoteShare = v * 10; _settings.Save(); _window.LayOut(); });
         share.IsEnabled = _settings.NoteBeside;
@@ -82,11 +82,13 @@ public sealed partial class SettingsPage : UserControl
         _filling = false;
     }
 
+    internal void Pick(string key) => Tiles.SelectedItem = Tiles.Items.Cast<GridViewItem>().First(i => ((ColourTheme)i.Tag).Key == key);
+
     private void OnTheme(object sender, SelectionChangedEventArgs e)
     {
         if (_filling || (Tiles.SelectedItem as GridViewItem)?.Tag is not ColourTheme theme) return;
         _settings.Colours = theme;
-        _window.ApplyColours();
+        _ = _window.ChangeColours(Tiles.SelectedItem as FrameworkElement);
     }
 
     // ---- Rows --------------------------------------------------------------------------------

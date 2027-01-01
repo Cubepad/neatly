@@ -57,11 +57,19 @@ Reminders, due dates and locked notes. Reminders and due dates are kept and sync
 
 Neatly's colours and typefaces, on Windows' own controls. `Themes.cs` works out each theme's colours from the same hues as the Android app's `Palettes.kt` and recolours the brushes in `Theme.xaml`. If you add a brush there, add it to `Themes.cs` too. The fonts come straight from the Android app's folder. Corners, icons and controls are standard WinUI: use `ControlCornerRadius` and `OverlayCornerRadius` rather than numbers, and leave Material shapes to Android.
 
+Notes behave like sheets of paper: a card rises under the pointer, slides to its new place when the list changes, and opens out into the page. `MainWindow.Motion.cs` says what moves and when, and `Motion.cs` says how. Use its helpers and its three durations rather than new ones, so everything feels alike. With Animation effects turned off in Windows' settings, things fade instead of moving.
+
+`CardPanel.cs` lays the cards out in columns, each as tall as it needs to be, so photos keep their own shape. Windows' own panels would crop them or leave gaps. It has no way to skip cards that are out of sight, so the window gives it a few dozen and adds more as you scroll.
+
+Two things Windows gets wrong, so avoid them. Joining a list card to something else with a `ConnectedAnimation` crashes if the list then changes. And an `OpacityTransition` on something that a visual state changes can leave it on the screen after the state has gone.
+
 To see every screen in light and dark with made-up notes:
 
 ```
 dotnet run --project Neatly.App -- --pictures pictures
 ```
+
+Add `screens`, `themes` or `film` to the end for only some of them. The film is a few frames of each animation.
 
 ## Testing
 

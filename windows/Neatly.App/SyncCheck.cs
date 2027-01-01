@@ -1,4 +1,4 @@
-#if DEBUG
+﻿#if DEBUG
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -64,17 +64,51 @@ internal static class SyncCheck
             await window.AddPhotos(note, [async () => Open(await Picture(300, 400, clear: true))]);
             Check("a see-through one stays a PNG", 0x89, (int)window.Notes.Photos.Read(note.Photos[1])![0]);
             Check("a note with only photos is kept", (false, true), (note.IsBlank, window.Notes.Notes.Contains(note)));
-            Check("and is listed as photos", "2 photos", window.List.Items.Cast<NoteRow>().Single(r => r.Note == note).Title);
+            Check("and is listed as photos", "2 photos", window.Rows.Single(r => r.Note == note).Title);
             Check("photos are shown", 2, window.Photos.Children.Count);
-            Check("and drawn", true, await Until(() => window.Photos.Children.OfType<Button>().All(b => b.Content is Image { Source: not null }), 5));
+            Check("and drawn", true, await Until(() => window.Photos.Children.OfType<Button>().All(b => b.Content is Border { Child: Image { Source: not null } }), 5));
             window.NoteTitle.Text = "Our trip"; e.Load("Two photos"); window.SaveNow();
             await Shot(window.Content, "photos");
             var first = note.Photos[0];
+            foreach (var wait in (int[])[0, 30, 120, 300]) // Faster than a photo can grow and shrink.
+            {
+                window.ShowPhoto(note, 0); await Task.Delay(wait); window.CloseViewer(); await Task.Delay(wait);
+                window.ShowPhoto(note, 1); await Task.Delay(wait); window.New(false); window.Open(note); await Task.Delay(wait);
+            }
+            e.Load("Two photos"); // Loading isn't typing, so opening the note again cleared it.
             window.RemovePhoto(note, first);
             Check("removing a photo", (1, false), (note.Photos.Count, note.Photos.Contains(first)));
             window.UndoLast();
             Check("undo puts it back in its place", (2, 0, 2), (note.Photos.Count, note.Photos.ToList().IndexOf(first), window.Photos.Children.Count));
-            window.ShowPhoto(note, 0); await Shot(window.Content, "viewer"); window.CloseViewer();
+            window.ShowPhoto(note, 0); await Shot(window.Content, "viewer");
+            var flip = window.ViewerPane.Children.OfType<FlipView>().Single();
+            bool Has(int i) => ((Grid)flip.Items[i]).Children[0] is Image { Source: not null };
+            Check("the viewer has the keyboard", true, All<DependencyObject>(window.ViewerPane).Contains(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as DependencyObject));
+            window.ViewerKey(Windows.System.VirtualKey.Right); await Task.Delay(600);
+            Check("an arrow key goes to the next photo", (1, true, true), (flip.SelectedIndex, Has(1), window.ViewerPane.Visibility == Visibility.Visible));
+            window.ViewerKey(Windows.System.VirtualKey.Right); Check("and stops at the last", 1, flip.SelectedIndex);
+            window.ViewerKey(Windows.System.VirtualKey.Left); await Task.Delay(600); Check("and goes back", (0, true), (flip.SelectedIndex, Has(0)));
+            var arrows = All<Microsoft.UI.Xaml.Controls.Primitives.ButtonBase>(flip).ToList();
+            Check("clicking an arrow doesn't close the viewer, but clicking beside the photo does", (true, false, true),
+                (arrows.Count >= 2, arrows.Any(a => MainWindow.ClickCloses(a, flip) || All<DependencyObject>(a).Any(p => MainWindow.ClickCloses(p, flip))), MainWindow.ClickCloses((Grid)flip.Items[0], flip)));
+            var next = (Button)arrows.Single(a => a.Name == "NextButtonHorizontal"); next.Visibility = Visibility.Visible; // It's only there while the pointer is.
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(next)).Invoke(); await Task.Delay(800);
+            Check("the arrow button goes to the next photo", (1, true, Visibility.Visible), (flip.SelectedIndex, Has(1), window.ViewerPane.Visibility));
+            window.ViewerKey(Windows.System.VirtualKey.Escape);
+            Check("Esc closes it", (Visibility.Collapsed, 0), (window.ViewerPane.Visibility, window.ViewerPane.Children.OfType<FlipView>().Count()));
+
+            // On its card, a photo is its own shape: nothing's cut off.
+            foreach (var (w, h) in ((int, int)[])[(300, 600), (400, 400), (900, 300)])
+            {
+                window.New(false); var one = window.OpenNote!;
+                await window.AddPhotos(one, [async () => Open(await Picture(w, h, clear: false))]);
+                PhotoBox? box = null; Image? shown = null;
+                await Until(() => (box = All<PhotoBox>(window.CardFor(one)).Single()) is { ActualHeight: > 0 } && (shown = All<Image>(box).Single()).ActualHeight > 0, 5);
+                await Task.Delay(200);
+                Check($"a {w} by {h} photo fits its card ({box!.ActualWidth:0.#} by {box.ActualHeight:0.#}, photo {shown!.ActualWidth:0.#} by {shown.ActualHeight:0.#})", (true, true), (Math.Abs(box!.ActualWidth / box.ActualHeight / ((double)w / h) - 1) < 0.02, Math.Abs(shown!.ActualWidth - box.ActualWidth) < 3 && Math.Abs(shown.ActualHeight - box.ActualHeight) < 3));
+            }
+            window.Open(note); e.Load("Two photos");
+            foreach (var extra in window.Notes.Notes.Where(n => n != note && n.Photos.Count > 0).ToList()) window.Remove(extra);
 
             // ---- Turning sync on ----
             window.ShowSync(true); await Shot(window.Content, "sync-off");
@@ -150,7 +184,7 @@ internal static class SyncCheck
             window.Open(window.Notes.Notes.Single(n => n.Title == "Late photo")); await Until(() => window.Syncing.Report?.PhotosWaiting == 1); await Shot(window.Content, "photo-waiting");
             Check("and says it's on its way", true, All<TextBlock>(window.Photos).Any(t => t.Text == "This photo hasn't arrived yet"));
             syncer.Photos(changes);
-            Check("then the photo appears by itself", true, await Until(() => window.Photos.Children.OfType<Button>().Any(b => b.Content is Image { Source: not null })));
+            Check("then the photo appears by itself", true, await Until(() => window.Photos.Children.OfType<Button>().Any(b => b.Content is Border { Child: Image { Source: not null } })));
 
             other.DeleteForever([fresh]); syncer.Sync();
             Check("deleting the open note elsewhere closes it", true, await Until(() => window.OpenNote?.Title != "Late photo" && window.Notes.Notes.All(n => n.Title != "Late photo")));

@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -6,20 +5,16 @@ using Neatly.Core;
 
 namespace NeatlyApp;
 
-/// <summary>Notes under one heading in the list.</summary>
-public sealed partial class RowGroup(string name) : ObservableCollection<NoteRow>
+/// <summary>A heading in the list. There are only headings when some notes are pinned.</summary>
+public sealed partial class RowGroup(string name) : INotifyPropertyChanged
 {
+    public event PropertyChangedEventHandler? PropertyChanged;
     public string Name { get; } = name;
-    public string Number => Count.ToString();
-    private bool _headed;
-    public Visibility Heading => _headed ? Visibility.Visible : Visibility.Collapsed;
-
-    /// <summary>There are only headings when some notes are pinned.</summary>
-    public void Update(bool headed)
-    {
-        _headed = headed;
-        OnPropertyChanged(new(nameof(Heading))); OnPropertyChanged(new(nameof(Number)));
-    }
+    public string Number => _count.ToString();
+    private int _count;
+    /// <summary>How many notes are under it.</summary>
+    internal int Count { set { if (value == _count) return; _count = value; PropertyChanged?.Invoke(this, new(nameof(Number))); } }
+    public override string ToString() => $"{Name}, {_count}";
 }
 
 /// <summary>A checklist item, as shown on its note's card.</summary>
@@ -34,19 +29,20 @@ public sealed partial class RowItem(string text, bool done, int indent)
 }
 
 /// <summary>How much a card shows. It depends on Settings and on whether cards sit side by side.</summary>
-internal readonly record struct CardLook(int Lines, int Items, int TitleLines, int Labels, double PhotoHeight);
+internal readonly record struct CardLook(int Lines, int Items, int TitleLines, int Labels);
 
 /// <summary>How a note looks in the list.</summary>
-public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> loadPhoto) : INotifyPropertyChanged
+public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> loadPhoto, Func<string, double?> photoRatio) : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
     public Note Note { get; } = note;
 
-    internal static CardLook Look { get; set; } = new(5, 5, 2, 2, 136);
+    internal static CardLook Look { get; set; } = new(5, 5, 2, 2);
     public int Lines => Look.Lines;
     /// <summary>With nothing below it, the title is the note, so it gets the room.</summary>
     public int TitleLines => Preview.Length == 0 && _items.Count == 0 && Note.Photos.Count == 0 ? Math.Max(2, Look.Lines - 1) : Look.TitleLines;
-    public double PhotoHeight => Look.PhotoHeight;
+    /// <summary>The first photo's width divided by its height, so its card is the right size before it has loaded.</summary>
+    public double PhotoRatio => Note.Photos.FirstOrDefault() is { } name ? photoRatio(name) ?? 4 / 3.0 : 4 / 3.0;
 
     public string Title { get; private set; } = "";
     public string Preview { get; private set; } = "";
@@ -64,18 +60,24 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     public string PhotoCount => Note.Photos.Count.ToString();
     public Visibility HasMorePhotos => Note.Photos.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
 
-    private const int KeepPhotos = 40;
+    private const int KeepPhotos = 60;
     private static readonly List<NoteRow> Loaded = [];
     private ImageSource? _photo;
-    private string? _photoName;
-    /// <summary>The first photo. Only loaded for rows that are on screen, because nothing else asks.</summary>
+    private string? _photoName, _photoShown;
+
+    private bool _far;
+    /// <summary>Whether its card is well out of sight. Those can let go of their photos.</summary>
+    internal bool Far { get => _far; set { if (value == _far) return; _far = value; if (!value && Note.Photos.FirstOrDefault() != _photoName) PropertyChanged?.Invoke(this, new(nameof(Photo))); } }
+
+    /// <summary>The first photo. Only loaded for cards in the list that aren't far away.</summary>
     public ImageSource? Photo
     {
         get
         {
-            if (Note.Photos.FirstOrDefault() is var name && name != _photoName)
+            if (Note.Photos.FirstOrDefault() is var name && name != _photoName && !(_far && name != null))
             {
-                (_photoName, _photo) = (name, null);
+                _photoName = name;
+                if (name != _photoShown) _photo = null; // The same one is only being loaded again, larger.
                 if (name != null) _ = Load(name);
             }
             return _photo;
@@ -85,14 +87,19 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     private async Task Load(string name)
     {
         if (await loadPhoto(name) is not { } photo || name != _photoName) return;
-        _photo = photo;
+        (_photo, _photoShown) = (photo, name);
         // Long lists don't hold on to every photo they've ever shown: a row asks again when it comes back.
         Loaded.Remove(this); Loaded.Add(this);
-        if (Loaded.Count > KeepPhotos) { (Loaded[0]._photo, Loaded[0]._photoName) = (null, null); Loaded.RemoveAt(0); }
+        if (Loaded.Count > KeepPhotos && (Loaded.Find(r => r._far) ?? (Loaded.Count > KeepPhotos * 3 ? Loaded[0] : null)) is { } old)
+        {
+            (old._photo, old._photoName, old._photoShown) = (null, null, null);
+            Loaded.Remove(old);
+            if (old._far) old.PropertyChanged?.Invoke(old, new(nameof(Photo)));
+        }
         PropertyChanged?.Invoke(this, new(nameof(Photo)));
     }
 
-    /// <summary>It's arrived, so look again.</summary>
+    /// <summary>It's arrived, or its card has grown, so load it again.</summary>
     public void ForgetPhoto() => _photoName = null;
 
     /// <summary>Screen readers read this out for the row.</summary>

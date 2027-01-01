@@ -21,7 +21,7 @@ public partial class App : Application
 #if DEBUG
         if (cli is ["--check", "google", var results]) { await GoogleCheck.Run(w => _window = w, results); return; }
         if (cli is ["--check", "sync", var log]) { await SyncCheck.Run(w => _window = w, log); return; }
-        if (cli is ["--pictures", var to]) { await Pictures.Run(w => _window = w, to); return; }
+        if (cli is ["--pictures", var to, .. var part]) { await Pictures.Run(w => _window = w, to, part is [var one] ? one : "all"); return; }
         if (cli is ["--check", var file, var report]) { await WindowCheck.Run(w => _window = w, file, report); return; }
 #endif
         // Opening the app again shows the window that's already open.

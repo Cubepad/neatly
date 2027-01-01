@@ -91,6 +91,8 @@ public sealed partial class NoteEditor : UserControl
 
     /// <summary>The note's text. Parts that weren't edited are exactly as loaded, line endings included.</summary>
     public string Text => LineEndings.Splice(_original, _value.Text);
+    /// <summary>Where the cursor is now, even if Windows hasn't said yet.</summary>
+    public int Cursor { get { OnSelectionChanged(); return _value.Start; } }
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
     public HashSet<Fmt> Active => RichText.ActiveAt(_value);
@@ -155,7 +157,7 @@ public sealed partial class NoteEditor : UserControl
     /// Windows reports typing and cursor moves a moment late. Anything that acts on the cursor's
     /// position calls this first, or a quick End then Backspace would delete in the old place.
     /// </summary>
-    private void CatchUp()
+    internal void CatchUp()
     {
         OnTextChanged();
         OnSelectionChanged();
@@ -174,7 +176,7 @@ public sealed partial class NoteEditor : UserControl
         {
             // Windows moves the cursor out of text that's entirely hidden, such as the "**|**" Bold just added.
             var hidden = Styles().Hidden;
-            if (Enumerable.Range(Math.Min(start, _value.Start), Math.Abs(start - _value.Start)).All(i => hidden[i])) { Select(_value.Start, _value.Start); return; }
+            if (Enumerable.Range(Math.Min(start, _value.Start), Math.Abs(start - _value.Start)).All(i => hidden[i])) { PutBack(); return; }
         }
         _value = _value with { Start = start, End = end };
         // A cursor among hidden markers has several positions that look the same; pick the one Android would.
@@ -274,6 +276,22 @@ public sealed partial class NoteEditor : UserControl
         _box.Document.Selection.SetRange(start, end);
         _value = _value with { Start = start, End = end };
         _busy = false;
+    }
+
+    /// <summary>
+    /// Puts the cursor back inside an empty pair such as "**|**". It only stays there if the pair is showing when it arrives;
+    /// otherwise Windows moves it out again, and the two of them would go on forever.
+    /// </summary>
+    private void PutBack()
+    {
+        if (RichText.EmptyPairAt(_value) is not { } pair) return;
+        var (from, to) = (pair.Open, pair.Close + pair.Length); var plain = new Look(0, false);
+        _busy = true;
+        _box.Document.GetRange(from, to).CharacterFormat = Format(plain);
+        Array.Fill(_applied, plain, from, to - from);
+        _busy = false;
+        Select(_value.Start, _value.Start);
+        Restyle();
     }
 
     private void Replace(string insert)

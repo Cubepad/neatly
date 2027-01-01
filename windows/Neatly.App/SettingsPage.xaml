@@ -12,7 +12,10 @@
                 <Border Style="{StaticResource RowPanel}">
                     <StackPanel>
                         <GridView x:Name="Tiles" Margin="-6,12,-6,4" SelectionChanged="OnTheme" AutomationProperties.Name="Colour theme"
-                                  ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled" />
+                                  ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <!-- They're remade whenever the colours change, and shouldn't arrive again each time. -->
+                            <GridView.ItemContainerTransitions><TransitionCollection /></GridView.ItemContainerTransitions>
+                        </GridView>
                         <StackPanel x:Name="Colours" />
                     </StackPanel>
                 </Border>

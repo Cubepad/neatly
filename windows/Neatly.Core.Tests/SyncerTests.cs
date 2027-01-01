@@ -527,6 +527,9 @@ public sealed class SyncerTests : IDisposable
 
         byte[] Jpeg(int w, int h) => [0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xC0, 0, 11, 8, (byte)(h >> 8), (byte)h, (byte)(w >> 8), (byte)w, 1, 1, 0x11, 0, 0xFF, 0xDA];
         Assert.True(PhotoStore.IsPhoto(Jpeg(4096, 10)));
+        Assert.Equal((300, 200), PhotoStore.SizeOf(Jpeg(300, 200)));
+        var tall = photos.Add(Jpeg(100, 400));
+        Assert.Equal(0.25, photos.Ratio(tall)); Assert.Null(photos.Ratio(SyncId.New()));
         Assert.False(PhotoStore.IsPhoto(Jpeg(4097, 10))); Assert.False(PhotoStore.IsPhoto(Jpeg(10, 0)));
         for (var i = 0; i < 17; i++) Assert.False(PhotoStore.IsPhoto(Jpeg(10, 10).AsSpan(0, i)));
     }
@@ -565,6 +568,8 @@ public sealed class SyncerTests : IDisposable
         Assert.Empty(Directory.GetFiles(Path.Combine(dir, b.Sync.DeviceId, "notes")));
         Assert.Empty(Directory.GetFiles(dir, "*.tmp", SearchOption.AllDirectories));
         Assert.Throws<SyncStoppedException>(() => Syncer.Resume(a.Store, new DiskFolder(dir + "x"), "1.0")!.Sync());
+        Assert.Throws<DirectoryNotFoundException>(() => new DiskFolder(dir + "x").Write("a/b", [1])); // It went while syncing.
+        Assert.False(Directory.Exists(dir + "x"));
     }
 
     /// <summary>NEATLY_SEEDS="<first>,<count>" tries more.</summary>

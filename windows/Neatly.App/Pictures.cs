@@ -1,4 +1,5 @@
 #if DEBUG
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -8,7 +9,10 @@ using Windows.Graphics.Imaging;
 
 namespace NeatlyApp;
 
-/// <summary>Takes pictures of the app with made-up notes, to see how it looks: Neatly.exe --pictures folder</summary>
+/// <summary>
+/// Takes pictures of the app with made-up notes, to see how it looks: Neatly.exe --pictures folder
+/// Add "screens", "themes" or "film" for only some of them. The film shows how things move, a few frames of each.
+/// </summary>
 internal static class Pictures
 {
     /// <summary>Windows leaves the material behind the window out of these, so they get a plain background in its place.</summary>
@@ -20,7 +24,7 @@ internal static class Pictures
         await File.WriteAllBytesAsync(file, await SyncCheck.Encode(pixels, target.PixelWidth, target.PixelHeight, BitmapAlphaMode.Premultiplied));
     }
 
-    public static async Task Run(Action<MainWindow> opened, string to)
+    public static async Task Run(Action<MainWindow> opened, string to, string part)
     {
         Directory.CreateDirectory(to);
         var folder = Path.Combine(Path.GetTempPath(), "neatly-pictures-" + Guid.NewGuid());
@@ -30,7 +34,8 @@ internal static class Pictures
             var root = (FrameworkElement)window.Content; var store = window.Notes!;
             var scale = root.XamlRoot?.RasterizationScale ?? 1;
             void Size(int w, int h) => window.AppWindow.Resize(new((int)(w * scale), (int)(h * scale)));
-            async Task Shot(string name) { await Task.Delay(250); await Take(root, Path.Combine(to, name + ".png")); }
+            async Task Shot(string name) { await Task.Delay(450); // Until everything's stopped moving.
+                 await Take(root, Path.Combine(to, name + ".png")); }
             async Task Both(string name)
             {
                 root.RequestedTheme = ElementTheme.Light; await Shot(name);
@@ -38,7 +43,8 @@ internal static class Pictures
                 root.RequestedTheme = ElementTheme.Light;
             }
             await Task.Delay(300); scale = root.XamlRoot!.RasterizationScale; Size(1240, 800);
-            await Both("empty");
+            bool Want(string p) => part == p || part == "all";
+            if (Want("screens")) await Both("empty");
 
             string home = store.AddLabel("Home").Id, work = store.AddLabel("Work").Id, travel = store.AddLabel("Travel").Id;
             store.AddLabel("Recipes");
@@ -62,10 +68,13 @@ internal static class Pictures
             Text("Standup", "**Shipped** the new onboarding\nNext: tidy up the settings page and write the release notes", "sky", work);
             var shop = List("Groceries", "mint", ["Oat milk", "Sourdough", "Tomatoes", "Basil", "Parmesan"], 2, home);
             var lake = Text("Weekend at the lake", "Cabin key is under the blue pot. Bring the big torch.", "default", travel);
-            store.AddPhotos(lake, [store.Photos.Add(await Lake())]);
+            store.AddPhotos(lake, [store.Photos.Add(await Lake()), store.Photos.Add(await Lake(700, 1050)), store.Photos.Add(await Lake(1500, 600))]);
+            store.AddPhotos(Text("Phone wallpaper", "", "lavender"), [store.Photos.Add(await Lake(600, 1100))]);
             var trip = Text("Lisbon in spring", "# Things to do\n- Tram 28 before breakfast\n- **Pastéis** in Belém, twice\n- Sunset at the *Miradouro da Graça*\n\n## Where we're staying\nA small flat near ==Alfama==, up four flights of stairs.\n> Pack light!\nWifi code: `alfama-1974` by the door\n\n1. Book the train to Sintra\n2. Check in online at https://flytap.com", "peach", travel, home);
             store.SetPinned(trip, true); store.SetPinned(shop, true);
             window.BuildNav(); window.SaveNow(); window.New(false); window.Trash(window.OpenNote!); // Shows everything above.
+            if (Want("film")) await Film(window, to, trip, shop, lake, paint);
+            if (Want("screens")) {
             window.Open(trip); await Both("note");
             window.Open(shop); await Both("list");
             window.Open(lake); await Both("photo");
@@ -79,7 +88,9 @@ internal static class Pictures
             window.Choices.Cards = CardLayout.One; window.LayOut(); Size(1240, 800); await Task.Delay(600); await Shot("one-column");
             window.PutBeside(false); window.Choices.Cards = CardLayout.Fill; window.LayOut(); await Both("hidden");
             window.Open(trip); await Shot("reading"); window.GoBack();
-            window.PutBeside(true); window.Choices.Cards = CardLayout.Two; window.LayOut(); window.Open(trip);
+            window.PutBeside(true); window.Choices.Cards = CardLayout.Two; window.LayOut(); }
+            window.Open(trip);
+            if (Want("themes")) {
             foreach (var theme in Themes.All)
             {
                 window.Choices.Colours = theme; window.ApplyColours();
@@ -87,7 +98,7 @@ internal static class Pictures
                 await Both("theme-" + theme.Key);
             }
             window.Choices.Colours = Themes.Find("Ocean"); window.Choices.PureBlack = true; window.Choices.Mode = ElementTheme.Dark; window.ApplyColours(); await Shot("black");
-            window.ShowSettings(true); await Shot("settings-black");
+            window.ShowSettings(true); await Shot("settings-black"); }
             window.RequestClose();
         }
         catch (Exception ex) { await File.WriteAllTextAsync(Path.Combine(to, "problem.txt"), ex.ToString()); }
@@ -95,10 +106,105 @@ internal static class Pictures
         Environment.Exit(0);
     }
 
-    /// <summary>A little landscape: sky, sun, hills and water.</summary>
-    private static Task<byte[]> Lake()
+    // ---- Film --------------------------------------------------------------------------------
+
+    [StructLayout(LayoutKind.Sequential)] private struct Box { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct Header { public int Size, Width, Height; public short Planes, Bits; public int Compression, ImageSize, X, Y, Used, Important; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Box box);
+    [DllImport("user32.dll")] private static extern bool PrintWindow(nint window, nint to, uint flags);
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint like);
+    [DllImport("gdi32.dll")] private static extern nint CreateDIBSection(nint dc, in Header header, uint use, out nint bits, nint section, uint offset);
+    [DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint thing);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint thing);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+
+    /// <summary>The window exactly as Windows shows it, with shadows and halfway through moving. RenderTargetBitmap has neither.</summary>
+    private static (byte[] Pixels, int Width, int Height) Grab(nint window)
     {
-        const int w = 1200, h = 800; var p = new byte[w * h * 4];
+        GetWindowRect(window, out var box); int w = box.Right - box.Left, h = box.Bottom - box.Top;
+        var dc = CreateCompatibleDC(0);
+        var bitmap = CreateDIBSection(dc, new Header { Size = Marshal.SizeOf<Header>(), Width = w, Height = -h, Planes = 1, Bits = 32 }, 0, out var bits, 0, 0);
+        var was = SelectObject(dc, bitmap);
+        PrintWindow(window, dc, 2); // Everything, including what the graphics card draws.
+        var pixels = new byte[w * h * 4]; Marshal.Copy(bits, pixels, 0, pixels.Length);
+        for (var i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        SelectObject(dc, was); DeleteObject(bitmap); DeleteDC(dc);
+        return (pixels, w, h);
+    }
+
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(nint window, ref Windows.Graphics.PointInt32 point);
+
+    /// <summary>What's really on the screen where something is, to compare with later. Its properties can say one thing and Windows show another.</summary>
+    internal static byte[] Look(Window window, FrameworkElement e)
+    {
+        var handle = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        var (pixels, width, height) = Grab(handle);
+        GetWindowRect(handle, out var box); var inside = new Windows.Graphics.PointInt32(); ClientToScreen(handle, ref inside);
+        var place = e.TransformToVisual(null).TransformBounds(new(0, 0, e.ActualWidth, e.ActualHeight)); var scale = e.XamlRoot.RasterizationScale;
+        int left = (int)(place.Left * scale) + inside.X - box.Left, right = Math.Min(width, left + (int)(place.Width * scale)), top = (int)(place.Top * scale) + inside.Y - box.Top, bottom = Math.Min(height, top + (int)(place.Height * scale));
+        using var seen = new MemoryStream();
+        for (var y = Math.Max(0, top); y < bottom; y++) seen.Write(pixels.AsSpan((y * width + left) * 4, (right - left) * 4));
+        return seen.ToArray();
+    }
+
+    /// <summary>Whether two looks are the same to a person. Windows can smooth a letter differently the second time it draws it.</summary>
+    internal static bool Same(byte[] a, byte[] b)
+    {
+        if (a.Length != b.Length) return false;
+        var different = 0;
+        for (var i = 0; i < a.Length; i += 4) if (!a.AsSpan(i, 4).SequenceEqual(b.AsSpan(i, 4))) different++;
+        return different < a.Length / 4 / 200; // Half a percent. The outline alone is several.
+    }
+
+    private static async Task Film(MainWindow window, string to, Note trip, Note shop, Note lake, Note paint)
+    {
+        var handle = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        async Task Scene(string name, Action action, int ms = 420, int wait = 700)
+        {
+            await Task.Delay(wait);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            action();
+            var began = clock.ElapsedMilliseconds; // How long the window was too busy to draw.
+            var frames = await Task.Run(() =>
+            {
+                var all = new List<(long At, (byte[] Pixels, int Width, int Height) Frame)>();
+                while (clock.ElapsedMilliseconds < ms) { all.Add((clock.ElapsedMilliseconds, Grab(handle))); Thread.Sleep(20); }
+                Thread.Sleep(Math.Max(0, 900 - ms)); all.Add((9999, Grab(handle)));
+                return all;
+            });
+            foreach (var (at, f) in frames.Where((_, i) => i % Math.Max(1, frames.Count / 7) == 0 || i == frames.Count - 1))
+                await File.WriteAllBytesAsync(Path.Combine(to, $"film-{name}-{at:0000}.png"), await SyncCheck.Encode(f.Pixels, f.Width, f.Height, BitmapAlphaMode.Straight));
+            await File.AppendAllTextAsync(Path.Combine(to, "film.txt"), $"{name}: busy {began} ms, {frames.Count} frames\n");
+        }
+        window.Choices.Mode = ElementTheme.Light; window.ApplyColours();
+        window.Open(trip);
+        await Scene("deal", window.Deal, 700);
+        await Scene("hover", () => window.Hover(shop, true), 300); window.Hover(shop, false);
+        await Scene("open", () => window.Open(lake));
+        await Scene("pin", () => window.SetPinned(lake, true));
+        await Scene("section", () => window.ShowLabel("Home"));
+        await Scene("section-back", () => window.ShowLabel(null));
+        await Scene("trash", () => window.Trash(shop));
+        window.UndoLast(); window.Open(paint); window.ShowSettings(true);
+        await Scene("theme", () => window.PickTheme("Ember"), 700, 900);
+        window.PickTheme("Neatly"); await Task.Delay(900);
+        await Scene("settings-close", () => window.ShowSettings(false));
+        window.Open(paint); await Scene("done", window.TickLast, 1300);
+        await Scene("add", window.AddItemFirst);
+        await Scene("empty", window.ShowNothing, 700);
+        await Scene("hide", () => window.PutBeside(false));
+        await Scene("read", () => window.Open(trip));
+        await Scene("back", window.GoBack);
+        await Scene("show", () => window.PutBeside(true));
+        window.Open(lake); await Scene("photo", () => window.ShowPhoto(lake, 0), 600);
+        await Scene("photo-close", window.CloseViewer);
+        window.SetPinned(lake, false);
+    }
+
+    /// <summary>A little landscape: sky, sun, hills and water.</summary>
+    private static Task<byte[]> Lake(int w = 1200, int h = 800)
+    {
+        var p = new byte[w * h * 4];
         for (var y = 0; y < h; y++)
             for (var x = 0; x < w; x++)
             {

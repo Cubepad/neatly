@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Neatly.Core.Sync;
@@ -87,23 +88,34 @@ public sealed class PhotoStore
     }
 
     /// <summary>A JPEG or PNG of a sensible size, going by its first bytes. Checked before anything tries to decode it.</summary>
-    public static bool IsPhoto(ReadOnlySpan<byte> d)
+    public static bool IsPhoto(ReadOnlySpan<byte> d) => SizeOf(d) != null;
+
+    private readonly ConcurrentDictionary<string, double> _ratios = [];
+    /// <summary>A photo's width divided by its height, remembered because a photo never changes. Null if it isn't here.</summary>
+    public double? Ratio(string name)
     {
-        static bool Fits(int w, int h) => w is > 0 and <= MaxSide && h is > 0 and <= MaxSide;
-        if (d.Length > MaxBytes) return false;
+        if (_ratios.TryGetValue(name, out var known)) return known;
+        return Has(name) && Read(name) is { } image && SizeOf(image) is var (width, height) ? _ratios[name] = (double)width / height : null;
+    }
+
+    /// <summary>How large a photo is, or null if it isn't one.</summary>
+    public static (int Width, int Height)? SizeOf(ReadOnlySpan<byte> d)
+    {
+        static (int, int)? Fits(int w, int h) => w is > 0 and <= MaxSide && h is > 0 and <= MaxSide ? (w, h) : null;
+        if (d.Length > MaxBytes) return null;
         if (d.Length > 24 && d.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
-            return d.Slice(12, 4).SequenceEqual("IHDR"u8) && Fits(BinaryPrimitives.ReadInt32BigEndian(d[16..]), BinaryPrimitives.ReadInt32BigEndian(d[20..]));
-        if (d.Length < 4 || d[0] != 0xFF || d[1] != 0xD8) return false;
+            return d.Slice(12, 4).SequenceEqual("IHDR"u8) ? Fits(BinaryPrimitives.ReadInt32BigEndian(d[16..]), BinaryPrimitives.ReadInt32BigEndian(d[20..])) : null;
+        if (d.Length < 4 || d[0] != 0xFF || d[1] != 0xD8) return null;
         for (var i = 2; i + 9 < d.Length;)
         {
-            if (d[i] != 0xFF) return false;
+            if (d[i] != 0xFF) return null;
             var marker = d[i + 1];
             if (marker == 0xFF) { i++; continue; } // Padding.
             if (marker is >= 0xC0 and <= 0xCF and not (0xC4 or 0xC8 or 0xCC)) return Fits(BinaryPrimitives.ReadUInt16BigEndian(d[(i + 7)..]), BinaryPrimitives.ReadUInt16BigEndian(d[(i + 5)..]));
             var length = BinaryPrimitives.ReadUInt16BigEndian(d[(i + 2)..]);
-            if (length < 2 || marker is 0xD9 or 0xDA) return false;
+            if (length < 2 || marker is 0xD9 or 0xDA) return null;
             i += 2 + length;
         }
-        return false;
+        return null;
     }
 }

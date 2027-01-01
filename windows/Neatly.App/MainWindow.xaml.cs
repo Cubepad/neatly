@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Microsoft.UI.Windowing;
@@ -8,6 +9,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Neatly.Core;
 using Windows.System;
+using Windows.UI.Core;
 
 namespace NeatlyApp;
 
@@ -24,7 +26,11 @@ public sealed partial class MainWindow : Window
     private readonly Settings _settings;
     private readonly Dictionary<Note, NoteRow> _rows = [];
     private List<NoteRow> _shown = [];
-    private RowGroup _pinned = new("Pinned"), _others = new("Everything else");
+    private readonly RowGroup _pinned = new("Pinned"), _others = new("Everything else");
+    private ObservableCollection<object> _cards = []; // What the list holds: the start of _all, and more of it as you scroll.
+    private List<object> _all = [];
+    private int _room = Batch;
+    private const int Batch = 24;
     private readonly NavigationViewItem _notesItem = Item("Notes", "\uE70B"), _archiveItem = Item("Archive", "\uE7B8"), _trashItem = Item("Trash", "\uE74D"), _newLabelItem = Item("New label", "\uE710");
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private Section _section;
@@ -86,7 +92,9 @@ public sealed partial class MainWindow : Window
         Options.Attach(this, _settings);
         _sync.StateChanged += ShowSyncProblem;
         _saveTimer.Tick += (_, _) => SaveNow();
-        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.IsOpen = false; };
+        _toastTimer.Tick += (_, _) => HideToast();
+        (Toast.Shadow, Toast.Translation, Toast.Visibility) = (new ThemeShadow(), new(0, 0, 32), Visibility.Collapsed); // Or its shadow would show without it.
+        Toast.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => Toast.Visibility = Toast.IsOpen ? Visibility.Visible : Visibility.Collapsed);
         Info.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => Info.Visibility = Info.IsOpen ? Visibility.Visible : Visibility.Collapsed);
         Toast.Closed += (_, _) => _toastTimer.Stop();
         ApplyTrashDays();
@@ -108,7 +116,9 @@ public sealed partial class MainWindow : Window
         Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else { Refresh(); if (_page == Sync) Sync.Update(); if (_sync.On && DateTimeOffset.Now - (_sync.LastAt ?? default) > TimeSpan.FromSeconds(30)) _ = _sync.Run(); } };
         AppWindow.Closing += OnClosing;
         Body.SizeChanged += (_, _) => LayOut();
+        NoteList.Loaded += OnListLoaded;
         NoteList.Loaded += (_, _) => LayOut();
+        NoteList.Loaded += DealCards;
         void WindowsChanged() => DispatcherQueue.TryEnqueue(() => { if (_settings.Colours.Key == "Windows") ApplyColours(); });
         Themes.WindowsColoursChanged += WindowsChanged;
         Closed += (_, _) => Themes.WindowsColoursChanged -= WindowsChanged;
@@ -210,15 +220,25 @@ public sealed partial class MainWindow : Window
         if (undo != null)
         {
             var b = new Button { Content = button };
-            b.Click += (_, _) => { Toast.IsOpen = false; undo(); };
+            b.Click += (_, _) => { HideToast(); undo(); };
             Toast.ActionButton = b;
         }
         else Toast.ActionButton = null;
         Toast.IsOpen = true;
+        _toasts++;
+        Motion.Enter(Toast, 28);
         _toastTimer.Stop(); _toastTimer.Start();
     }
 
-    internal void UndoLast() { Toast.IsOpen = false; _undoAction?.Invoke(); }
+    private int _toasts;
+    private void HideToast()
+    {
+        _toastTimer.Stop();
+        var mine = _toasts;
+        Motion.FadeOut(Toast, () => { if (mine == _toasts) Toast.IsOpen = false; }); // Unless something else was said meanwhile.
+    }
+
+    internal void UndoLast() { HideToast(); _undoAction?.Invoke(); }
 
     internal async Task<bool> Ask(string title, string text, string yes, ContentDialogButton normal = ContentDialogButton.Primary) =>
         await Show(new() { Title = title, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = yes, CloseButtonText = "Cancel", DefaultButton = normal }) == ContentDialogResult.Primary;
@@ -290,10 +310,12 @@ public sealed partial class MainWindow : Window
 
     private void ShowPage(UIElement? page)
     {
+        var changed = _page != page;
         _page = page;
         if (page != null) SaveNow();
         if (page == Sync) Sync.Update(); else if (page == Options) Options.Update();
         foreach (var e in (UIElement[])[Sync, Options, NotesView]) e.Visibility = e == (page ?? NotesView) ? Visibility.Visible : Visibility.Collapsed;
+        if (changed) Motion.Enter(page ?? NotesView, 18);
     }
 
     /// <summary>Marks Sync in the menu when it has stopped, wherever you are in the app.</summary>
@@ -307,10 +329,15 @@ public sealed partial class MainWindow : Window
     private void Go(Section section, string? label = null)
     {
         if (_page != null) { ShowPage(null); BuildNav(); }
-        (_section, _label) = (section, label);
-        Search.Text = "";
-        Types.SelectedItem = Types.Items[0];
-        Refresh(afresh: true);
+        var moved = (_section, _label) != (section, label);
+        Glide(() =>
+        {
+            (_section, _label) = (section, label);
+            Search.Text = "";
+            Types.SelectedItem = Types.Items[0];
+            Refresh(afresh: true);
+        });
+        if (moved) Motion.Enter(SectionTitle, 8);
     }
 
     private async void OnNavInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs e)
@@ -374,27 +401,33 @@ public sealed partial class MainWindow : Window
     private void Refresh(bool afresh = false)
     {
         if (_store == null) return;
-        var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, 360))).ToList();
-        foreach (var row in wanted) row.Update(Store, Dark);
+        var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, width: _photoWidth), name => Store.Photos.Ratio(name))).ToList();
         foreach (var gone in _rows.Keys.Except(Store.Notes).ToList()) _rows.Remove(gone);
-        _refreshing = true;
-        afresh |= NoteList.ItemsSource == null;
-        if (afresh) (_pinned, _others) = (new("Pinned"), new("Everything else"));
-        var top = _section is Section.Notes or Section.Label ? wanted.TakeWhile(r => r.Note.IsPinned).ToList() : [];
-        Arrange(_pinned, top);
-        Arrange(_others, wanted[top.Count..]);
-        _pinned.Update(top.Count > 0); _others.Update(top.Count > 0);
-        if (afresh) { Grouped.Source = new List<RowGroup> { _pinned, _others }; NoteList.ItemsSource = Grouped.View; }
-        _shown = wanted;
-        if (NoteList.SelectionMode == ListViewSelectionMode.Single) NoteList.SelectedItem = _note != null && _rows.TryGetValue(_note, out var open) && _shown.Contains(open) ? open : null;
-        _refreshing = false;
+        void Fill()
+        {
+            _refreshing = true;
+            afresh |= NoteList.ItemsSource == null;
+            var pinned = _section is Section.Notes or Section.Label ? wanted.TakeWhile(r => r.Note.IsPinned).Count() : 0;
+            (_pinned.Count, _others.Count) = (pinned, wanted.Count - pinned);
+            _all = pinned == 0 ? [.. wanted] : pinned == wanted.Count ? [_pinned, .. wanted] : [_pinned, .. wanted[..pinned], _others, .. wanted[pinned..]];
+            _shown = wanted;
+            if (afresh) (_cards, _room) = ([], Batch);
+            if (_note != null && _all.FindIndex(c => c is NoteRow r && r.Note == _note) is var place && place < 400) _room = Math.Max(_room, place + 6); // Further down than that, finding it isn't worth the wait.
+            Hold();
+            if (afresh) NoteList.ItemsSource = _cards;
+            if (NoteList.SelectionMode == ListViewSelectionMode.Single) NoteList.SelectedItem = _note != null && _rows.TryGetValue(_note, out var open) && _cards.Contains(open) ? open : null;
+            _refreshing = false;
+        }
+        if (afresh || !wanted.SequenceEqual(_shown)) Glide(Fill); else Fill();
 
         SectionTitle.Text = _section switch { Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "" };
         ShowGreeting();
         SectionNote.Text = _section == Section.Notes ? $"{DateTime.Now:dddd}, {DateTime.Now:M}" : wanted.Count == 1 ? "1 note" : $"{wanted.Count} notes";
         TrashBanner.Visibility = _section == Section.Trash && wanted.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SortButton.Visibility = _section == Section.Trash ? Visibility.Collapsed : Visibility.Visible;
+        var wasEmpty = ListEmpty.Visibility == Visibility.Visible;
         ListEmpty.Visibility = wanted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (wanted.Count == 0 && !wasEmpty) Motion.Enter(ListEmpty, 16);
         (EmptyTitle.Text, EmptyText.Text) = Store.Notes.Count == 0 ? ("Write your first note", "It saves itself as you type.") : ("Nothing open", "Pick a note from the list, or start a new one.");
         ListEmptyIcon.Glyph = Search.Text.Trim().Length > 0 ? "\uE721" : _section switch { Section.Archive => "\uE7B8", Section.Trash => "\uE74D", Section.Label => "\uE8EC", _ => "\uE70F" };
         (ListEmptyTitle.Text, ListEmptyText.Text) =
@@ -409,17 +442,67 @@ public sealed partial class MainWindow : Window
             };
     }
 
-    /// <summary>Makes a group hold these rows, moving only the ones that need it.</summary>
-    private static void Arrange(RowGroup group, List<NoteRow> wanted)
+    /// <summary>Puts as many cards in the list as there's room for. Only those are kept up to date, because there can be thousands more.</summary>
+    private void Hold()
+    {
+        var held = _all.Take(_room).ToList();
+        foreach (var row in held.OfType<NoteRow>()) row.Update(Store, Dark);
+        Arrange(_cards, held);
+    }
+
+    /// <summary>Makes the list hold these, moving only the ones that need it.</summary>
+    private static void Arrange(ObservableCollection<object> cards, List<object> wanted)
     {
         var keep = wanted.ToHashSet();
-        for (var i = group.Count - 1; i >= 0; i--) if (!keep.Contains(group[i])) group.RemoveAt(i);
+        for (var i = cards.Count - 1; i >= 0; i--) if (!keep.Contains(cards[i])) cards.RemoveAt(i);
         for (var i = 0; i < wanted.Count; i++)
         {
-            if (i < group.Count && group[i] == wanted[i]) continue;
-            if (group.IndexOf(wanted[i]) is >= 0 and var at) group.RemoveAt(at);
-            group.Insert(i, wanted[i]);
+            if (i < cards.Count && cards[i] == wanted[i]) continue;
+            if (cards.IndexOf(wanted[i]) is >= 0 and var at) cards.RemoveAt(at);
+            cards.Insert(i, wanted[i]);
         }
+    }
+
+    private bool _looking;
+    /// <summary>Soon, adds more cards if you're getting near the last one, and lets go of the photos on those far away.</summary>
+    private void LookAround()
+    {
+        if (_looking) return;
+        _looking = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _looking = false;
+            if (_scroller is not { ViewportHeight: > 0 and var seen } view || NoteList.ItemsPanelRoot is not CardPanel panel) return;
+            var (top, bottom) = (view.VerticalOffset, view.VerticalOffset + seen);
+            foreach (var card in panel.Children)
+                if (card is ContentControl { Content: NoteRow row }) row.Far = card.ActualOffset.Y > bottom + seen * 2 || card.ActualOffset.Y + card.ActualSize.Y < top - seen * 2;
+            if (_cards.Count >= _all.Count || view.ExtentHeight - bottom > seen * 1.5) return;
+            _room = Math.Max(_room, _cards.Count) + Batch / 2; // A few at a time, so scrolling stays smooth.
+            _refreshing = true;
+            Hold();
+            _refreshing = false;
+        });
+    }
+
+    /// <summary>Scrolls the list just far enough to see a note's card, and the heading too if it's the first.</summary>
+    private void ShowCard(object? row)
+    {
+        if (row == null || _scroller == null) return;
+        NoteList.UpdateLayout();
+        if (NoteList.ContainerFromItem(row) is not ListViewItem card) return;
+        double top = card.ActualOffset.Y, bottom = top + card.ActualSize.Y, seen = _scroller.ViewportHeight, now = _scroller.VerticalOffset;
+        if (_shown.Count > 0 && row == _shown[0]) top = 0;
+        var to = top >= now && bottom <= now + seen ? now : bottom <= seen ? 0 : top < now || bottom - top > seen ? top : bottom + 12 - seen;
+        if (to != now) _scroller.ChangeView(null, to, null);
+    }
+
+    private ScrollViewer? _scroller;
+    private void OnListLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_scroller != null || VisualTreeHelper.GetChildrenCount(NoteList) == 0 || VisualTreeHelper.GetChild(NoteList, 0) is not Border { Child: ScrollViewer all } || NoteList.ItemsPanelRoot is not CardPanel panel) return;
+        _scroller = all;
+        all.ViewChanged += (_, _) => LookAround();
+        panel.Arranged += LookAround;
+        LookAround();
     }
 
     private void OpenFirst()
@@ -436,7 +519,7 @@ public sealed partial class MainWindow : Window
     private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         if (_page != null && Search.Text.Length > 0) { ShowPage(null); BuildNav(); }
-        if (Search.Text.Length > 0) GoBack();
+        if (Search.Text.Length > 0) { CloseViewer(); GoBack(); }
         Refresh();
     }
     private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
@@ -445,11 +528,52 @@ public sealed partial class MainWindow : Window
         if (_settings.NoteBeside && NoteList.SelectedItem == null) Open(_shown[0].Note);
         NoteList.Focus(FocusState.Keyboard);
     }
+
+    private void OnSearchKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape && Search.Text.Length > 0) Search.Text = "";
+        else if (e.Key == VirtualKey.Down && _shown.Count > 0) NoteList.Focus(FocusState.Keyboard);
+        else return;
+        e.Handled = true;
+    }
     private void OnTypeChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) => Refresh();
 
     private void OnNoteSelected(object sender, SelectionChangedEventArgs e)
     {
         if (!_refreshing && NoteList.SelectedItem is NoteRow row) Open(row.Note);
+    }
+
+    /// <summary>The arrow keys go to the card that's next to this one on the screen, which isn't always the next in order.</summary>
+    private void OnListArrow(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.OriginalSource is not ListViewItem { Content: NoteRow } here || Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down)) return;
+        if (e.Key is not (VirtualKey.Up or VirtualKey.Down or VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)) return;
+        e.Handled = true;
+        if (NextTo(here, e.Key) is not { Content: NoteRow row } next) return;
+        if (NoteList.SelectionMode == ListViewSelectionMode.Single) NoteList.SelectedItem = row;
+        next.Focus(FocusState.Keyboard);
+        ShowCard(row);
+    }
+
+    private ListViewItem? NextTo(ListViewItem here, VirtualKey key)
+    {
+        if (NoteList.ItemsPanelRoot is not { } panel) return null;
+        var cards = panel.Children.OfType<ListViewItem>().Where(c => c.Content is NoteRow).ToList();
+        if (key == VirtualKey.Home) return cards.FirstOrDefault();
+        if (key == VirtualKey.End) return cards.LastOrDefault();
+        var (at, size) = (here.ActualOffset, here.ActualSize);
+        bool SameColumn(UIElement c) => Math.Abs(c.ActualOffset.X - at.X) < 2;
+        if (key is VirtualKey.Up or VirtualKey.Down)
+        {
+            var side = key == VirtualKey.Down ? 1 : -1;
+            // Past a heading there may be nothing in this column, so then it's the nearest in any other.
+            return cards.Where(c => c != here && (c.ActualOffset.Y - at.Y) * side > 1)
+                .OrderBy(c => SameColumn(c) ? 0 : 1).ThenBy(c => (c.ActualOffset.Y - at.Y) * side).ThenBy(c => Math.Abs(c.ActualOffset.X - at.X)).FirstOrDefault();
+        }
+        var way = key == VirtualKey.Right ? 1 : -1;
+        bool Beside(UIElement c) => c.ActualOffset.Y < at.Y + size.Y - 1 && c.ActualOffset.Y + c.ActualSize.Y > at.Y + 1;
+        return cards.Where(c => (c.ActualOffset.X - at.X) * way > 1 && Beside(c))
+            .OrderBy(c => Math.Abs(c.ActualOffset.X - at.X)).ThenBy(c => Math.Abs(c.ActualOffset.Y - at.Y)).FirstOrDefault();
     }
 
     private void OnListKey(object sender, KeyRoutedEventArgs e)
@@ -497,6 +621,7 @@ public sealed partial class MainWindow : Window
 
     // ---- What you can do to a note ------------------------------------------------------------
 
+    private void OnNewHover(object sender, PointerRoutedEventArgs e) => Pencil.Rotation = Motion.On && e.GetCurrentPoint(NewButton).Position is var p && p.X >= 0 && p.Y >= 0 && p.X < NewButton.ActualWidth && p.Y < NewButton.ActualHeight ? -14 : 0;
     private void OnNew(SplitButton sender, SplitButtonClickEventArgs args) => New(_settings.StartWithChecklist);
     private void OnNewNote(object sender, RoutedEventArgs e) => New(false);
     private void OnNewList(object sender, RoutedEventArgs e) => New(true);
@@ -517,6 +642,13 @@ public sealed partial class MainWindow : Window
     {
         // Moving a note away closes it, and closing an empty note removes it.
         if (!Try(change)) return false;
+        _lead = note;
+        try { return Follow(note); }
+        finally { _lead = null; }
+    }
+
+    private bool Follow(Note note)
+    {
         if (note == _note && !InSection(note))
         {
             var at = Math.Max(0, _shown.ToList().FindIndex(r => r.Note == note));
@@ -584,7 +716,12 @@ public sealed partial class MainWindow : Window
         if (_settings.NoteBeside || Reading) Open(note);
     }
 
-    private void Tint() => Paper.Background = (_note != null ? Palette.Brush(_note.Color, Dark) : null) ?? Themed("SheetBrush");
+    /// <summary>Gives the page the open note's colour. It blends when the note changes, but not when the whole window's colours do.</summary>
+    private void Tint(bool blend = false)
+    {
+        Paper.BackgroundTransition = blend ? new BrushTransition { Duration = TimeSpan.FromMilliseconds(Motion.Arrive) } : null;
+        Paper.Background = (_note != null ? Palette.Brush(_note.Color, Dark) : null) ?? Themed("SheetBrush");
+    }
 
     private Brush? Themed(string key) => Palette.Theme(key, Dark);
 }

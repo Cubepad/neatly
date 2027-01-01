@@ -52,34 +52,26 @@ public sealed partial class MainWindow
         if (!Reading) SetColumns(list);
     }
 
+    private int _photoWidth = 400;
+
     private void SetColumns(double list)
     {
         var columns = _settings.Cards switch { CardLayout.One => 1, CardLayout.Two => list >= 440 ? 2 : 1, _ => Math.Max(1, (int)(list / 260)) };
-        // Side by side, cards are all one size. In a single column each is as tall as it needs to be.
-        var many = columns > 1;
-        var lines = many ? Math.Max(4, _settings.PreviewLines) : _settings.PreviewLines;
-        var look = new CardLook(lines, many ? Math.Max(2, (lines * 20 - 19) / 24) : lines, many ? 1 : 2, many ? 1 : 2, many ? lines * 20 - 4 : 136);
-        var changed = look != NoteRow.Look || columns > 1 != _columns > 1;
-        NoteRow.Look = look;
-        if (columns > 1 != _columns > 1)
+        var look = new CardLook(_settings.PreviewLines, _settings.PreviewLines, 2, columns > 1 ? 1 : 2);
+        var changed = look != NoteRow.Look;
+        // Photos are loaded just large enough for the cards, and again if those grow.
+        var photo = (int)Math.Ceiling(list / columns * (Root.XamlRoot?.RasterizationScale ?? 1) / 200) * 200;
+        if (photo > _photoWidth) { _photoWidth = photo; foreach (var row in _rows.Values) row.ForgetPhoto(); changed |= _rows.Count > 0; }
+        void Fit()
         {
-            NoteList.ItemContainerStyle = (Style)Root.Resources[many ? "NoteTile" : "NoteCard"];
-            NoteList.Padding = new(4, 0, many ? 2 : 12, 8);
-            NoteList.ItemsPanel = (ItemsPanelTemplate)Root.Resources[many ? "ManyColumns" : "OneColumn"];
+            NoteRow.Look = look;
+            _columns = columns;
+            if (changed) Refresh();
+            if (NoteList.ItemsPanelRoot is CardPanel panel) panel.Columns = columns;
         }
-        _columns = columns;
-        if (changed)
-        {
-            Refresh();
-            NoteList.UpdateLayout();
-        }
-        if (NoteList.ItemsPanelRoot is ItemsWrapGrid g)
-        {
-            g.MaximumRowsOrColumns = columns;
-            g.ItemWidth = Math.Floor((list - 8 - 6 - 1) / columns);
-            g.ItemHeight = 101 + lines * 20;
-        }
-        if (changed && NoteList.SelectedItem != null) NoteList.ScrollIntoView(NoteList.SelectedItem);
+        // The cards slide when there are more or fewer columns, but not while the window or the space between is dragged.
+        if (columns != _columns) Glide(Fit); else Fit();
+        if (changed) ShowCard(NoteList.SelectedItem);
     }
 
     /// <summary>Fits the bars around the open note to its width.</summary>
@@ -114,10 +106,17 @@ public sealed partial class MainWindow
         if (on == _settings.NoteBeside) return;
         if (!on && !Leave()) return;
         _settings.NoteBeside = on;
-        UseList();
-        if (on) { if (_note == null) OpenFirst(); } else Shut();
-        Refresh();
-        LayOut();
+        var (reading, was) = (!ListShown, _note);
+        Glide(() =>
+        {
+            UseList();
+            if (on) { if (_note == null) OpenFirst(); } else Shut();
+            Refresh();
+            LayOut();
+        });
+        if (was != null && _rows.TryGetValue(was, out var row)) ShowCard(row); // Keep your place.
+        if (on && !reading) Motion.Enter(Paper, 0, 48);
+        else if (on) Motion.Enter(ListPane, 0, -28);
     }
 
     /// <summary>With no note beside it, the list opens what you click and has nothing to keep selected.</summary>
@@ -138,10 +137,12 @@ public sealed partial class MainWindow
         var was = _note!;
         Shut();
         if (_note != null) return; // It couldn't be saved.
+        Motion.Fade(ListPane);
         Refresh();
         NoteList.UpdateLayout();
         if (!_rows.TryGetValue(was, out var row) || !_shown.Contains(row)) return;
-        NoteList.ScrollIntoView(row);
+        ShowCard(row);
+        if (NoteList.ContainerFromItem(row) is ListViewItem card) Motion.Pop(card, 1.05f); // Its card settles back into the list.
         (NoteList.ContainerFromItem(row) as Control)?.Focus(FocusState.Programmatic);
     }
 

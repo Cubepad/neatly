@@ -35,7 +35,17 @@ internal static class WindowCheck
         }
         var window = Start();
         var e = window.TextEditor;
-        async Task Settle() { await Task.Delay(30); }
+        // Windows reports typing and cursor moves late, and later still on a busy PC, so this waits until the window has nothing left to do.
+        async Task Settle()
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                await Task.Delay(15);
+                var idle = new TaskCompletionSource();
+                if (!window.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, idle.SetResult)) return;
+                await idle.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+        }
         async Task Type(string s)
         {
             foreach (var c in s) { e.Box.Document.Selection.TypeText(c == '\n' ? "\r" : c.ToString()); await Settle(); }
@@ -49,10 +59,19 @@ internal static class WindowCheck
             await Task.Delay(500);
             Check("every note is restored", backup.Notes.Count, window.Notes!.Notes.Count);
             var original = Contents(window);
-            for (var i = 0; i < window.List.Items.Count; i++) { window.List.SelectedIndex = i; await Task.Delay(100); }
+            foreach (var row in window.Rows.ToList()) { window.List.SelectedItem = row; await Task.Delay(100); }
             Check("viewing every note changes nothing", original, Contents(window));
 
-            window.List.SelectedIndex = 0; await Task.Delay(200);
+            // What a card looks like, rather than what its properties say: once, an outline stayed on the screen after another note was opened.
+            var (one, two) = (window.Notes.Notes.First(n => n == window.OpenNote), window.Notes.Notes.First(n => n != window.OpenNote && window.CanSee(n)));
+            async Task<byte[]> Card() { await Task.Delay(700); return Pictures.Look(window, window.CardFor(two)); }
+            var resting = await Card();
+            window.Hover(two, true); Check("a card changes under the pointer", false, Pictures.Same(await Card(), resting));
+            window.Hover(two, false); Check("and changes back after it", true, Pictures.Same(await Card(), resting));
+            window.Open(two); Check("the open note's card is outlined", false, Pictures.Same(await Card(), resting));
+            window.Open(one); Check("and isn't once another is open", true, Pictures.Same(await Card(), resting));
+
+            window.List.SelectedItem = window.Rows[0]; await Task.Delay(200);
             foreach (var n in backup.Notes.Where(n => !n.IsChecklist))
             {
                 Check($"box holds '{n.Title}' exactly", true, e.Load(n.Content)); await Settle();
@@ -83,6 +102,12 @@ internal static class WindowCheck
             Check("press bold, then type", "a **hi**", e.Text);
             e.Press(VirtualKey.Back); e.Press(VirtualKey.Back); await Settle();
             Check("backspace the bold word", "a ****", e.Text);
+            var moves = 0; void Moved(object s, RoutedEventArgs a) => moves++;
+            e.Box.SelectionChanged += Moved; await Task.Delay(500); e.Box.SelectionChanged -= Moved;
+            Check("and the cursor stays still inside it", (true, 4), (moves < 5, e.Box.Document.Selection.StartPosition));
+            await Type("yo");
+            Check("and typing there is bold again", "a **yo**", e.Text);
+            e.Press(VirtualKey.Back); e.Press(VirtualKey.Back); await Settle();
             e.Press(VirtualKey.Back); await Settle();
             Check("backspace the empty bold", "a ", e.Text);
 
@@ -115,7 +140,7 @@ internal static class WindowCheck
             window = Start(); e = window.TextEditor;
             window.Import(Backup.Load(File.ReadAllBytes(file))); await Task.Delay(300);
             var store = window.Notes!; var folder = folders[^1];
-            string Rows() => string.Join("|", window.List.Items.Cast<NoteRow>().Select(r => r.Title));
+            string Rows() => string.Join("|", window.Rows.Select(r => r.Title));
             var start = Rows();
             var lisbon = window.OpenNote!;
             Check("the first note opens", store.Notes.Single(n => n.IsPinned).Title, lisbon.Title);
@@ -160,7 +185,13 @@ internal static class WindowCheck
             window.New(true); await Task.Delay(100);
             window.NoteTitle.Text = "Two\nlines"; await Task.Delay(900);
             var list = window.OpenNote!;
-            window.List.SelectedIndex = window.List.Items.Count - 1; await Task.Delay(100);
+            window.List.SelectedItem = window.Rows[^1]; await Task.Delay(100);
+            window.New(true); var split = window.OpenNote!; split.Items[0].Text = "milk and eggs"; window.SaveNow(); window.New(false); window.Open(split); await Settle();
+            var line = window.ItemBox(0)!; line.SelectionStart = 5; window.SplitItem(split, 0, line); await Settle();
+            Check("Enter splits a checklist item at the cursor", "milk |and eggs", string.Join("|", split.Items.Select(i => i.Text)));
+            window.JoinItem(split, 1, window.ItemBox(1)!); await Settle();
+            Check("Backspace at its start joins them again", "milk and eggs", string.Join("|", split.Items.Select(i => i.Text)));
+            window.Remove(split); window.Open(list); await Settle();
             Check("a checklist with a two-line title", ("Two\nlines", true, 1), (list.Title, list.IsChecklist, list.Items.Count));
 
             // Empty a note, then use its history: it must not be deleted on the way.
@@ -217,6 +248,16 @@ internal static class WindowCheck
             window.Open(openBefore); window.Trash(openBefore); await Task.Delay(100);
             Check("trashing it goes back to the list", (true, (Neatly.Core.Note?)null), (window.ListShown, window.OpenNote));
             window.UndoLast(); await Task.Delay(100);
+            // Do things faster than the cards can fly. Windows fails if the list changes under one that hasn't landed.
+            foreach (var wait in (int[])[0, 1, 20, 60, 120, 200])
+            {
+                window.Open(openBefore); await Task.Delay(wait); window.SetPinned(openBefore, !openBefore.IsPinned); await Task.Delay(wait); window.GoBack();
+                await Task.Delay(wait); window.SetPinned(openBefore, !openBefore.IsPinned); await Task.Delay(wait);
+                window.Open(openBefore); await Task.Delay(wait); window.Trash(openBefore); await Task.Delay(wait); window.UndoLast(); await Task.Delay(wait);
+                window.New(false); await Task.Delay(wait); window.GoBack(); await Task.Delay(wait);
+                window.PutBeside(true); await Task.Delay(wait); window.PutBeside(false); await Task.Delay(wait);
+            }
+            Check("hurrying through all that leaves the list as it was", (true, true, (Neatly.Core.Note?)null), (window.ListShown, window.Notes.Notes.Contains(openBefore) && !openBefore.IsTrashed, window.OpenNote));
             window.PutBeside(true); await Task.Delay(150);
             Check("showing it again opens a note", (true, true, true), (window.ListShown, window.NoteShown, window.OpenNote != null));
             choices.Cards = CardLayout.Two; window.LayOut();
@@ -265,16 +306,44 @@ internal static class WindowCheck
             clock.Restart(); window.Import(crowd);
             log.WriteLine($"     restore 5000 notes {clock.ElapsedMilliseconds} ms"); await Task.Delay(500);
             clock.Restart(); window.SearchBox.Text = "note 4999"; await Task.Delay(1);
-            while (window.List.Items.Count > 2 && clock.ElapsedMilliseconds < 20_000) await Task.Delay(1);
+            while (window.Rows.Count > 2 && clock.ElapsedMilliseconds < 20_000) await Task.Delay(1);
             log.WriteLine($"     search them {clock.ElapsedMilliseconds} ms");
-            clock.Restart(); window.SearchBox.Text = ""; while (window.List.Items.Count < 5000 && clock.ElapsedMilliseconds < 20_000) await Task.Delay(1);
+            clock.Restart(); window.SearchBox.Text = ""; while (window.Rows.Count < 5000 && clock.ElapsedMilliseconds < 20_000) await Task.Delay(1);
             log.WriteLine($"     clear the search {clock.ElapsedMilliseconds} ms");
             window.NoteTitle.Text = "Quick"; await Settle(); clock.Restart(); window.SaveNow();
             log.WriteLine($"     save one note {clock.ElapsedMilliseconds} ms");
+            window.NoteTitle.Text = "Quicker"; await Settle(); clock.Restart(); window.SaveNow();
+            log.WriteLine($"     save it again {clock.ElapsedMilliseconds} ms");
             window.RequestClose(); await Task.Delay(100);
             clock.Restart(); window = Start(folder);
             log.WriteLine($"     open the app with them {clock.ElapsedMilliseconds} ms"); await Task.Delay(300);
             Check("all of them are there", true, window.Notes!.Notes.Count > 5000);
+
+            // Only the cards near where you are exist, and there are more as you go.
+            var held = window.Held; window.ScrollList(1e6); await Task.Delay(500);
+            Check("the list starts small and grows as you scroll", (true, true), (held < 120, window.Held > held));
+            var far = window.Scrolled; for (var i = 0; i < 10; i++) { window.ScrollList(1e6); await Task.Delay(60); }
+            Check("and keeps going", true, window.Scrolled > far); log.WriteLine($"     {held} cards at first, then {window.Held}");
+            clock.Restart(); window.LayOut(); window.SaveNow(); window.List.UpdateLayout(); log.WriteLine($"     lay those out {clock.ElapsedMilliseconds} ms");
+            window.ScrollList(-1e7); await Task.Delay(200);
+
+            // As the window grows and shrinks, the cards fill the columns there's room for.
+            async Task<bool> Fills(int width)
+            {
+                var by = window.Content.XamlRoot.RasterizationScale; window.AppWindow.Resize(new((int)(width * by), (int)(700 * by))); await Task.Delay(200);
+                for (var i = 0; i < 13 && window.Across != window.Columns; i++) await Task.Delay(100); // A big change takes a moment.
+                return window.Across == window.Columns;
+            }
+            var gaps = new List<int>();
+            window.Choices.Cards = CardLayout.Two;
+            foreach (var width in Enumerable.Range(0, 12).Select(i => 1200 + 3 * i).Prepend(1600).Prepend(860)) if (!await Fills(width)) gaps.Add(width);
+            window.PutBeside(false); window.Choices.Cards = CardLayout.Fill; window.LayOut();
+            foreach (var width in Enumerable.Range(0, 12).Select(i => 1200 + 3 * i)) if (!await Fills(width)) gaps.Add(width);
+            var corner = window.Rows.First(r => window.Next(r.Note, VirtualKey.Right) != null).Note; var right = window.Next(corner, VirtualKey.Right);
+            Check("the arrow keys go to the next card along, and back", (true, corner.Title), (right != null && right != corner, right == null ? null : window.Next(right, VirtualKey.Left)?.Title));
+            Check("and down, and back up", corner, window.Next(corner, VirtualKey.Down) is { } below ? window.Next(below, VirtualKey.Up) : null);
+            window.PutBeside(true);
+            Check("the cards fill their columns at every width", "", string.Join(" ", gaps.Distinct()));
             window.RequestClose(); first.RequestClose(); // The app ends with its last window, so that one stays until now.
         }
         catch (Exception ex) { failed++; log.WriteLine("FAIL " + ex); }
