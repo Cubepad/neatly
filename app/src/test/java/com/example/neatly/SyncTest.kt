@@ -237,7 +237,7 @@ class SyncTest {
     // ---- Whole devices ---------------------------------------------------------------------
 
     /** Notes in memory, with the same promises as the real database: all of a change is kept or none. */
-    private class Store : SyncStore {
+    internal class Store : SyncStore {
         var notes = TreeMap<String, LocalNote>()
         var labels = TreeMap<String, StoredLabel>()
         var deleted = TreeMap<String, Deletion>()

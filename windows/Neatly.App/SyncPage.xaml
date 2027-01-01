@@ -7,11 +7,24 @@
         <ScrollViewer>
             <StackPanel MaxWidth="760" Padding="40,36,40,40">
                 <TextBlock Text="The same notes on every device" Style="{StaticResource BigTitleText}" FontSize="36" AutomationProperties.HeadingLevel="Level1" />
-                <TextBlock Text="Sync keeps your phone, tablet and PC up to date with each other. It's free, and there's no account." Style="{StaticResource QuietText}" FontSize="16" LineHeight="24" Margin="0,8,0,24" />
+                <TextBlock Text="Sync keeps your phone, tablet and PC up to date with each other. It's free." Style="{StaticResource QuietText}" FontSize="16" LineHeight="24" Margin="0,8,0,24" />
 
                 <StackPanel x:Name="Off">
-                    <StackPanel x:Name="Steps" />
-                    <Button x:Name="ChooseButton" Content="Choose folder" Style="{StaticResource AccentButtonStyle}" Padding="24,10" Margin="42,12,0,0" Click="OnChoose" />
+                    <Border x:Name="GoogleCard" Background="{ThemeResource MintBrush}" CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="24,22" Margin="0,0,0,8">
+                        <StackPanel>
+                            <TextBlock Text="Sync with your Google account" Style="{StaticResource TitleText}" FontSize="22" Foreground="{ThemeResource OnMintBrush}" AutomationProperties.HeadingLevel="Level2" />
+                            <TextBlock Text="Neatly encrypts your notes with a password you choose, then keeps them in its own hidden part of your Google Drive. Google can't read them, and Neatly can't see your other files."
+                                       Style="{StaticResource BodyText}" Foreground="{ThemeResource OnMintBrush}" Margin="0,4,0,16" />
+                            <Button x:Name="GoogleButton" Content="Sign in with Google" Style="{StaticResource AccentButtonStyle}" Padding="24,10" Click="OnGoogle" />
+                        </StackPanel>
+                    </Border>
+                    <Expander x:Name="FolderChoice" Header="Use a folder instead" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <StackPanel>
+                            <StackPanel x:Name="Steps" />
+                            <Button x:Name="ChooseButton" Content="Choose folder" Padding="24,10" Margin="42,12,0,8" Click="OnChoose" />
+                        </StackPanel>
+                    </Expander>
+                    <TextBlock Text="Use the same way of syncing on all of your devices." Style="{StaticResource QuietText}" Margin="0,16,0,0" />
                 </StackPanel>
 
                 <StackPanel x:Name="Working" Visibility="Collapsed">

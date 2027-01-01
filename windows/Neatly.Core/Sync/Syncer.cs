@@ -12,6 +12,10 @@ public enum SyncProblem
     OwnFilesMissing,
     /// <summary>Sync was started separately on two devices.</summary>
     TwoKeys,
+    /// <summary>The person has to sign in to Google again.</summary>
+    SignedOut,
+    /// <summary>There's no room left in the Google account.</summary>
+    StorageFull,
 }
 
 /// <summary>Syncing stopped without changing anything, because the person needs to decide something.</summary>
@@ -86,10 +90,12 @@ public sealed class Syncer
     // ---- Turning it on and off -----------------------------------------------------------------
 
     /// <summary>The key files already in a folder, by device.</summary>
-    public static IReadOnlyDictionary<string, string> KeysIn(ISyncFolder folder)
+    public static IReadOnlyDictionary<string, string> KeysIn(ISyncFolder folder) => KeysIn(folder, folder.Folders());
+
+    private static Dictionary<string, string> KeysIn(ISyncFolder folder, IEnumerable<string> devices)
     {
         var found = new Dictionary<string, string>();
-        foreach (var d in folder.Folders().Where(IsId))
+        foreach (var d in devices.Where(IsId))
         {
             if (folder.Read(d + "/key.json", 64 * 1024) is not { } data) continue;
             var json = Encoding.UTF8.GetString(data);
@@ -275,7 +281,7 @@ public sealed class Syncer
         var (state, scan) = (_state, new Scan());
         if (!_folder.Exists) throw new SyncStoppedException(SyncProblem.FolderMissing);
         var devices = _folder.Folders().Where(IsId).ToList();
-        foreach (var (_, json) in KeysIn(_folder).Where(k => k.Key != state.DeviceId))
+        foreach (var (_, json) in KeysIn(_folder, devices).Where(k => k.Key != state.DeviceId))
             if (SyncKey.IdIn(json) != state.Key.Id) throw new SyncStoppedException(SyncProblem.TwoKeys);
 
         // This device's own files.
@@ -293,7 +299,7 @@ public sealed class Syncer
             foreach (var name in PhotosIn(_folder, d))
                 if (scan.Photos.TryGetValue(name, out var there)) there.Add(d); else scan.Photos[name] = [d];
 
-        var found = new List<Found>();
+        var changed = new List<(string Path, string Device, string Folder, string Id, FileEntry File)>();
         var listed = new HashSet<string>();
         foreach (var d in others)
         {
@@ -304,7 +310,15 @@ public sealed class Syncer
                 var path = $"{d}/{folder}/{id}";
                 listed.Add(path);
                 var was = _files.GetValueOrDefault(path);
-                if (!scan.Full && was is { Failed: null } && was.Size == f.Size && was.Modified == f.Modified) continue;
+                if (scan.Full || was is not { Failed: null } || was.Size != f.Size || was.Modified != f.Modified) changed.Add((path, d, folder, id, f));
+            }
+        }
+        var found = new List<Found>();
+        foreach (var some in changed.Chunk(100))
+        {
+            _folder.Expect([.. some.Select(f => f.Path + Extension)]);
+            foreach (var (path, d, folder, id, f) in some)
+            {
                 SyncDoc? doc = null; var newer = false;
                 try { doc = ReadDoc(_folder, state.Key, d, folder, id); }
                 catch (NewerFormatException) { newer = true; }
@@ -657,14 +671,17 @@ public sealed class Syncer
         if (_folder.Read(me + "/key.json", 64 * 1024) is not { } now || !now.AsSpan().SequenceEqual(keyJson)) _folder.Write(me + "/key.json", keyJson);
         _folder.Write(me + "/device" + Extension, key.Seal(me + "/device", changes.DeviceJson));
         var failed = new HashSet<string>();
-        foreach (var (folder, id, doc, json) in changes.Files)
+        // Labels go first, because notes name them.
+        foreach (var kind in changes.Files.GroupBy(f => f.Folder)) Together.Each([.. kind], _folder.AtOnce, f =>
         {
-            var path = $"{me}/{folder}/{id}";
-            try { _folder.Write(path + Extension, key.Seal(path, json)); _written.Add((id, doc)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failed.Add(id); }
-        }
-        foreach (var (id, path) in changes.Unwanted.Where(u => !failed.Contains(u.Id)))
-            try { _folder.Delete($"{me}/{path}{Extension}"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Next time. */ }
+            var path = $"{me}/{f.Folder}/{f.Id}";
+            try { _folder.Write(path + Extension, key.Seal(path, f.Json)); lock (_written) _written.Add((f.Id, f.Doc)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { lock (failed) failed.Add(f.Id); }
+        });
+        Together.Each([.. changes.Unwanted.Where(u => !failed.Contains(u.Id))], _folder.AtOnce, u =>
+        {
+            try { _folder.Delete($"{me}/{u.Path}{Extension}"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Next time. */ }
+        });
     }
 
     private readonly List<(string Id, SyncDoc Doc)> _written = [];
@@ -720,9 +737,8 @@ public sealed class Syncer
     {
         var (me, key, here, arrived) = (_state.DeviceId, _state.Key, _store.Photos.Names(), new List<string>());
         if (!_folder.Exists) throw new SyncStoppedException(SyncProblem.FolderMissing);
-        foreach (var name in changes.Photos)
+        Together.Each(changes.Photos, _folder.AtOnce, name =>
         {
-            stop.ThrowIfCancellationRequested();
             var there = changes.PhotosElsewhere.GetValueOrDefault(name, []);
             var own = changes.OwnPhotos.Contains(name);
             try
@@ -731,13 +747,15 @@ public sealed class Syncer
                 {
                     if (!own && there.Count == 0 && _store.Photos.Read(name) is { } image) _folder.Write(PhotoPath(me, name) + Extension, key.Seal(PhotoPath(me, name), image));
                 }
-                else if (there.Concat(own ? [me] : []).Any(d => Fetch(d, name))) arrived.Add(name);
-                else changes.Report.PhotosWaiting++;
+                else if (there.Concat(own ? [me] : []).Any(d => Fetch(d, name))) lock (arrived) arrived.Add(name);
+                else lock (arrived) changes.Report.PhotosWaiting++;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Next time. */ }
-        }
-        foreach (var name in changes.UnwantedPhotos)
+        }, stop);
+        Together.Each(changes.UnwantedPhotos, _folder.AtOnce, name =>
+        {
             try { _folder.Delete(PhotoPath(me, name) + Extension); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Next time. */ }
+        }, stop);
         return arrived;
 
         bool Fetch(string device, string name)

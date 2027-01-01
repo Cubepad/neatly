@@ -193,9 +193,9 @@ internal static class SyncCheck
         Environment.Exit(failed == 0 ? 0 : 1);
     }
 
-    private static UIElement? Popup(MainWindow w) => VisualTreeHelper.GetOpenPopupsForXamlRoot(w.Content.XamlRoot).Select(p => p.Child).FirstOrDefault(c => c is ContentDialog);
+    internal static UIElement? Popup(MainWindow w) => VisualTreeHelper.GetOpenPopupsForXamlRoot(w.Content.XamlRoot).Select(p => p.Child).FirstOrDefault(c => c is ContentDialog);
 
-    private static IEnumerable<T> All<T>(DependencyObject o) where T : DependencyObject
+    internal static IEnumerable<T> All<T>(DependencyObject o) where T : DependencyObject
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++)
         {

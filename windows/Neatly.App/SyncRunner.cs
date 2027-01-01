@@ -6,26 +6,30 @@ using Neatly.Core.Sync;
 namespace NeatlyApp;
 
 /// <summary>
-/// Decides when to sync, through a folder that an app such as Syncthing copies between devices.
+/// Decides when to sync, through Google Drive or a folder that an app such as Syncthing copies between devices.
 /// <see cref="Syncer"/> does the work: here, what touches the notes runs on the window's thread and what
 /// touches the folder doesn't.
 /// </summary>
 internal sealed class SyncRunner
 {
-    private const string FolderKey = "syncFolder", LastKey = "syncedAt";
+    private const string LastKey = "syncedAt";
 
     private readonly MainWindow _window;
     private readonly NoteStore _store;
     private readonly Preferences _prefs;
-    private readonly DispatcherTimer _soon = new(), _often = new() { Interval = TimeSpan.FromMinutes(5) }, _slow = new() { Interval = TimeSpan.FromMilliseconds(600) };
+    private readonly DispatcherTimer _soon = new(), _often = new(), _slow = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private readonly CancellationTokenSource _closing = new();
     private FileSystemWatcher? _watcher;
     private Syncer? _syncer;
+    private SyncPlace? _place;
+    private DateTime _looked;
     private Task? _background;
     private bool _busy, _again, _merging, _changed;
 
     public bool On => _syncer != null;
-    public string Folder => _prefs.Text(FolderKey) ?? "";
+    /// <summary>The folder's path, or the Google account's email address.</summary>
+    public string Place => _place?.Name ?? "";
+    public bool UsesGoogle => _place?.IsGoogle == true;
     /// <summary>A sync has been going long enough to mention.</summary>
     public bool Running { get; private set; }
     public DateTimeOffset? LastAt => long.TryParse(_prefs.Text(LastKey), out var at) ? DateTimeOffset.FromUnixTimeMilliseconds(at) : null;
@@ -33,6 +37,8 @@ internal sealed class SyncRunner
     public SyncProblem? Problem { get; private set; }
     /// <summary>The last sync didn't finish. It's tried again by itself.</summary>
     public bool Failed { get; private set; }
+    /// <summary>It didn't finish because Google can't be reached.</summary>
+    public bool Offline { get; private set; }
     public SyncReport? Report { get; private set; }
     public event Action? StateChanged;
 
@@ -43,17 +49,21 @@ internal sealed class SyncRunner
         _often.Tick += (_, _) => _ = Run();
         _slow.Tick += (_, _) => { _slow.Stop(); Running = true; StateChanged?.Invoke(); };
         _store.Changed += () => { if (!_merging && On) { _changed = true; Soon(5); } };
-        if (Folder.Length > 0) Use(Syncer.Resume(_store, new DiskFolder(Folder), Version));
+        // Nothing says when Google Drive has something new, so look when the person comes back.
+        _window.Activated += (_, e) => { if (UsesGoogle && e.WindowActivationState != WindowActivationState.Deactivated && DateTime.UtcNow - _looked > TimeSpan.FromSeconds(10)) Soon(0.2); };
+        if (SyncPlace.Load(_prefs) is { } place) Use(place, Syncer.Resume(_store, place.Files, Version));
     }
 
     private static string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(2) ?? "?";
 
-    private void Use(Syncer? syncer)
+    private void Use(SyncPlace place, Syncer? syncer)
     {
-        _syncer = syncer;
+        (_place, _syncer) = (place, syncer);
         if (syncer == null) return;
+        place.StopWith(_closing.Token);
         syncer.IsHeld = n => n == _window.OpenNote && n.Dirty;
         Watch();
+        _often.Interval = UsesGoogle ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(5);
         _often.Start();
     }
 
@@ -68,10 +78,11 @@ internal sealed class SyncRunner
     {
         _watcher?.Dispose();
         _watcher = null;
+        if (UsesGoogle) return;
         try
         {
             var mine = _syncer!.DeviceId;
-            _watcher = new FileSystemWatcher(Folder) { IncludeSubdirectories = true, InternalBufferSize = 64 * 1024 };
+            _watcher = new FileSystemWatcher(Place) { IncludeSubdirectories = true, InternalBufferSize = 64 * 1024 };
             void Look(object _, FileSystemEventArgs e)
             {
                 // Other devices' files, once they're whole: Syncthing copies to a temporary name first.
@@ -88,46 +99,46 @@ internal sealed class SyncRunner
 
     public enum Found { /** <summary>Nothing's synced here yet.</summary> */ Nothing, Notes, /** <summary>Another device's files are here, but not all of them.</summary> */ StillCopying }
 
-    public static Task<Found> Look(string path) => Task.Run(() =>
+    public static Task<Found> Look(SyncPlace place) => Task.Run(() =>
     {
-        var folder = new DiskFolder(path);
+        var folder = place.Files;
         return Syncer.KeysIn(folder).Count > 0 ? Found.Notes : folder.Folders().Any(f => SyncId.Clean(f) == f) ? Found.StillCopying : Found.Nothing;
     });
 
-    /// <summary>Starts syncing in a folder with no notes yet, or joins the devices already there.</summary>
-    public async Task TurnOn(string path, string password, bool join)
+    /// <summary>Starts syncing in a place with no notes yet, or joins the devices already there.</summary>
+    public async Task TurnOn(SyncPlace place, string password, bool join)
     {
-        var folder = new DiskFolder(path);
-        var key = await Task.Run(() => join ? Syncer.OpenKey(folder, password) : Syncer.NewKey(folder, password)) ?? throw new IOException("The other device's files have gone from that folder.");
+        var folder = place.Files;
+        var key = await Task.Run(() => join ? Syncer.OpenKey(folder, password) : Syncer.NewKey(folder, password)) ?? throw new IOException("The other device's files have gone.");
         _window.SaveNow();
         var syncer = Syncer.TurnOn(_store, folder, key, Environment.MachineName, Version);
-        _prefs.SetText(FolderKey, path); _prefs.SetText(LastKey, null); _prefs.Save();
-        (Problem, Failed, Report) = (null, false, null);
-        Use(syncer);
+        place.Save(_prefs); _prefs.SetText(LastKey, null); _prefs.Save();
+        (Problem, Failed, Offline, Report) = (null, false, false, null);
+        Use(place, syncer);
         StateChanged?.Invoke();
         _ = Run();
     }
 
-    /// <summary>Stops syncing. Notes stay on every device, and this one's files stay in the folder for the others.</summary>
+    /// <summary>Stops syncing. Notes stay on every device, and this one's files stay where they are for the others.</summary>
     public async Task TurnOff()
     {
         await Idle();
         _syncer?.Stop();
-        _syncer = null;
+        (_syncer, _place) = (null, null);
         _watcher?.Dispose(); _watcher = null;
         _soon.Stop(); _often.Stop();
-        _prefs.SetText(FolderKey, null); _prefs.SetText(LastKey, null); _prefs.Save();
-        (Problem, Failed, Report) = (null, false, null);
+        SyncPlace.Forget(_prefs); _prefs.SetText(LastKey, null); _prefs.Save();
+        (Problem, Failed, Offline, Report) = (null, false, false, null);
         StateChanged?.Invoke();
     }
 
-    /// <summary>Points sync at the folder again after it was moved.</summary>
-    public async Task ChangeFolder(string path)
+    /// <summary>Points sync at the folder again after it was moved, or at the Google account after signing in again.</summary>
+    public async Task ChangeFolder(SyncPlace place)
     {
         await Idle();
-        _prefs.SetText(FolderKey, path); _prefs.Save();
+        place.Save(_prefs); _prefs.Save();
         Problem = null;
-        Use(Syncer.Resume(_store, new DiskFolder(path), Version));
+        Use(place, Syncer.Resume(_store, place.Files, Version));
         await Run();
     }
 
@@ -143,7 +154,7 @@ internal sealed class SyncRunner
     /// <summary>After <see cref="SyncProblem.TwoKeys"/>: takes the key of the devices this one should have joined.</summary>
     public async Task JoinOthers(string password)
     {
-        var (syncer, folder) = (_syncer!, new DiskFolder(Folder));
+        var (syncer, folder) = (_syncer!, _place!.Files);
         var key = await Task.Run(() => Syncer.OpenKey(folder, password, except: syncer.KeyId));
         await Idle();
         if (key != null) syncer.UseKey(key);
@@ -178,7 +189,7 @@ internal sealed class SyncRunner
     {
         if (_syncer is not { } syncer || _closing.IsCancellationRequested) return;
         if (_busy) { _again = true; return; }
-        _busy = true; _soon.Stop(); _slow.Start();
+        _busy = true; _soon.Stop(); _slow.Start(); _looked = DateTime.UtcNow;
         try
         {
             if (_watcher == null) Watch();
@@ -199,11 +210,11 @@ internal sealed class SyncRunner
             if (_closing.IsCancellationRequested) return;
             _window.PhotosArrived(arrived);
             _prefs.SetText(LastKey, DateTimeOffset.Now.ToUnixTimeMilliseconds().ToString()); _prefs.Save();
-            (Problem, Failed, Report) = (null, false, changes.Report);
+            (Problem, Failed, Offline, Report) = (null, false, false, changes.Report);
         }
         catch (OperationCanceledException) { }
         catch (SyncStoppedException e) { Problem = e.Problem; }
-        catch (Exception e) when (MainWindow.IsStorageError(e)) { Failed = _changed = true; if (!_closing.IsCancellationRequested) Soon(30); }
+        catch (Exception e) when (e is UnreachableException || MainWindow.IsStorageError(e)) { Failed = _changed = true; Offline = e is UnreachableException; if (!_closing.IsCancellationRequested) Soon(30); }
         finally
         {
             _busy = false; _slow.Stop();
@@ -234,12 +245,13 @@ internal sealed class SyncRunner
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var syncer = Syncer.Resume(_store, new DiskFolder(Folder), Version)!;
+            _place!.StopWith(limit.Token);
+            var syncer = Syncer.Resume(_store, _place.Files, Version)!;
             syncer.TakeChanges();
             var changes = syncer.Merge(syncer.Read());
             try { syncer.Write(changes); } finally { syncer.Finish(changes); }
             syncer.Photos(changes, limit.Token);
         }
-        catch (Exception e) when (e is SyncStoppedException or OperationCanceledException || MainWindow.IsStorageError(e)) { /* The next start carries on. */ }
+        catch (Exception e) when (e is SyncStoppedException or UnreachableException or OperationCanceledException || MainWindow.IsStorageError(e)) { /* The next start carries on. */ }
     }
 }

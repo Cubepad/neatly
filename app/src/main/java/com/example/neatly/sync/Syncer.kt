@@ -3,7 +3,8 @@ package com.example.neatly.sync
 import com.example.neatly.data.Deletion
 import com.example.neatly.data.ReminderRepeat
 import com.example.neatly.data.SyncId
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.util.Base64
 
@@ -14,6 +15,10 @@ enum class SyncProblem {
     OwnFilesMissing,
     /** Sync was started separately on two devices. */
     TwoKeys,
+    /** The person has to sign in to Google again. */
+    SignedOut,
+    /** There's no room left in the Google account. */
+    StorageFull,
 }
 
 /** Syncing stopped without changing anything, because the person needs to decide something. */
@@ -251,10 +256,10 @@ class Syncer private constructor(
         open("$device/device")?.let(::parse)?.let { Details(it["name"] as? String, (it["trashDays"] as? Long)?.toInt(), it["writes"] as? Long, it["wroteAt"] as? Long) }
     } catch (e: IOException) { null } catch (e: NewerFormatException) { null } ?: Details()
 
-    private fun read(everything: Boolean): Scan {
+    private suspend fun read(everything: Boolean): Scan {
         if (!folder.exists) throw SyncStoppedException(SyncProblem.FolderMissing)
         val devices = folder.folders().filter(::isId)
-        if (keysIn(folder).any { (d, json) -> d != deviceId && SyncKey.idIn(json) != keyId }) throw SyncStoppedException(SyncProblem.TwoKeys)
+        if (keysIn(folder, devices).any { (d, json) -> d != deviceId && SyncKey.idIn(json) != keyId }) throw SyncStoppedException(SyncProblem.TwoKeys)
 
         // This device's own files.
         val own = list(deviceId).mapTo(HashSet()) { "${it.first}/${it.second}" }
@@ -264,18 +269,24 @@ class Syncer private constructor(
         val full = everything || state.fullAt < clock() - 7 * DAY || state.fullAt > clock()
         // If a copy of this app has the same id, what's there under it isn't this device's any more.
         val others = devices.filter { it != deviceId || idInUse }
-        val found = ArrayList<Found>()
+        val changed = ArrayList<Changed>()
         val listed = HashSet<String>()
         val about = others.map { d -> details(d).let { OtherDevice(d, it.name, it.trashDays, it.wroteAt) } }
         for (d in others) for ((where, id, f) in list(d)) {
             val path = "$d/$where/$id"
             listed += path
             val was = files[path]
-            if (!full && was != null && was.failed == null && was.size == f.size && was.modified == f.modified) continue
-            var newer = false
-            // If it won't open, it's still copying, or damaged.
-            val doc = try { readDoc(d, where, id) } catch (e: NewerFormatException) { newer = true; null } catch (e: IOException) { null }
-            found += Found(path, d, id, f.size, f.modified, doc, newer)
+            if (full || was == null || was.failed != null || was.size != f.size || was.modified != f.modified) changed += Changed(path, d, where, id, f)
+        }
+        val found = ArrayList<Found>()
+        for (some in changed.chunked(100)) {
+            folder.expect(some.map { it.path + EXTENSION })
+            for (c in some) {
+                var newer = false
+                // If it won't open, it's still copying, or damaged.
+                val doc = try { readDoc(c.device, c.where, c.id) } catch (e: NewerFormatException) { newer = true; null } catch (e: IOException) { null }
+                found += Found(c.path, c.device, c.id, c.file.size, c.file.modified, doc, newer)
+            }
         }
 
         // While a file is being swapped for a deletion record, or back, both can be there: both count.
@@ -301,6 +312,7 @@ class Syncer private constructor(
 
     // ---- 2. Merging it with the store ------------------------------------------------------
 
+    private class Changed(val path: String, val device: String, val where: String, val id: String, val file: FileEntry)
     private class ToWrite(val where: String, val id: String, val doc: SyncDoc, val json: ByteArray)
     private class Changes(val files: List<ToWrite>, val unwanted: List<Pair<String, String>>, val device: ByteArray?) {
         /** Every photo that belongs to a note, and what this device should take out of the folder. */
@@ -582,18 +594,19 @@ class Syncer private constructor(
         )).toByteArray())
     }
 
-    private fun write(changes: Changes, written: MutableList<ToWrite>) {
+    private suspend fun write(changes: Changes, written: MutableList<ToWrite>) {
         if (changes.device == null) return
         if (!folder.exists) throw SyncStoppedException(SyncProblem.FolderMissing)
         val keyJson = state.keyJson.toByteArray()
         if (folder.read("$deviceId/key.json", KEY_MAX)?.contentEquals(keyJson) != true) folder.write("$deviceId/key.json", keyJson)
         folder.write("$deviceId/device$EXTENSION", state.key.seal("$deviceId/device", changes.device))
         val failed = HashSet<String>()
-        for (f in changes.files) {
+        // Labels go first, because notes name them.
+        for (kind in changes.files.groupBy { it.where }.values) together(kind, folder.atOnce) { f ->
             val path = "$deviceId/${f.where}/${f.id}"
-            try { folder.write(path + EXTENSION, state.key.seal(path, f.json)); written += f } catch (e: IOException) { failed += f.id }
+            try { folder.write(path + EXTENSION, state.key.seal(path, f.json)); synchronized(written) { written += f } } catch (e: IOException) { synchronized(failed) { failed += f.id } }
         }
-        for ((id, path) in changes.unwanted) if (id !in failed) try { folder.delete("$deviceId/$path$EXTENSION") } catch (e: IOException) { /* Next time. */ }
+        together(changes.unwanted.filter { it.first !in failed }, folder.atOnce) { (_, path) -> try { folder.delete("$deviceId/$path$EXTENSION") } catch (e: IOException) { /* Next time. */ } }
     }
 
     // ---- 4. Photos -------------------------------------------------------------------------
@@ -626,19 +639,19 @@ class Syncer private constructor(
         if (!folder.exists) throw SyncStoppedException(SyncProblem.FolderMissing)
         val here = store.photos.names()
         val own = if (scan.idInUse) emptySet() else scan.ownPhotos
-        for (name in changes.photos) {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        val saving = Mutex()
+        together(changes.photos, folder.atOnce) { name ->
             val there = scan.photos[name].orEmpty()
             try {
                 if (name in here) {
                     if (name !in own && there.isEmpty()) store.photos.read(name)?.takeIf(SyncPhotos::isPhoto)?.let { photoPath(deviceId, name).let { path -> folder.write(path + EXTENSION, state.key.seal(path, it)) } }
                 } else {
                     val image = (if (name in own) there + deviceId else there).firstNotNullOfOrNull { fetch(it, name) }
-                    if (image != null) { store.photos.save(name, image); report.photosArrived += name } else report.photosWaiting++
+                    saving.withLock { if (image != null) { store.photos.save(name, image); report.photosArrived += name } else report.photosWaiting++ }
                 }
             } catch (e: IOException) { /* Next time. */ }
         }
-        for (name in changes.unwantedPhotos) try { folder.delete(photoPath(deviceId, name) + EXTENSION) } catch (e: IOException) { /* Next time. */ }
+        together(changes.unwantedPhotos, folder.atOnce) { name -> try { folder.delete(photoPath(deviceId, name) + EXTENSION) } catch (e: IOException) { /* Next time. */ } }
     }
 
     private fun fetch(device: String, name: String): ByteArray? = try {
@@ -691,7 +704,9 @@ class Syncer private constructor(
         private fun isId(s: String) = s.isNotEmpty() && SyncId.clean(s) == s
 
         /** The key files already in a folder, by device. */
-        fun keysIn(folder: SyncFolder): Map<String, String> = folder.folders().filter(::isId).mapNotNull { d ->
+        fun keysIn(folder: SyncFolder): Map<String, String> = keysIn(folder, folder.folders())
+
+        private fun keysIn(folder: SyncFolder, devices: List<String>): Map<String, String> = devices.filter(::isId).mapNotNull { d ->
             val json = folder.read("$d/key.json", KEY_MAX)?.decodeToString() ?: return@mapNotNull null
             try { SyncKey.idIn(json); d to json } catch (e: BadFileException) { null /* Still copying. */ }
         }.toMap()

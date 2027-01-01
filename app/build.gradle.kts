@@ -88,6 +88,8 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.coil.compose)
     implementation(libs.coil.network)
+    implementation(libs.okhttp)
+    implementation(libs.play.services.auth)
     implementation(libs.sqlcipher)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.work)

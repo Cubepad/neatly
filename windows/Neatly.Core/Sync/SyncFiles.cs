@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -107,11 +108,36 @@ internal static class SyncFile
     }
 }
 
+internal static class Together
+{
+    /// <summary>Does something to each of them, a few at a time. The first thing to go wrong is thrown as it is.</summary>
+    public static void Each<T>(IReadOnlyCollection<T> items, int atOnce, Action<T> work, CancellationToken stop = default)
+    {
+        if (atOnce <= 1 || items.Count <= 1)
+        {
+            foreach (var i in items) { stop.ThrowIfCancellationRequested(); work(i); }
+            return;
+        }
+        try { Parallel.ForEach(items, new ParallelOptions { MaxDegreeOfParallelism = atOnce, CancellationToken = stop }, work); }
+        catch (AggregateException e) { ExceptionDispatchInfo.Throw(e.InnerExceptions.FirstOrDefault(x => x is SyncStoppedException) ?? e.InnerExceptions[0]); }
+    }
+}
+
 public readonly record struct FileEntry(string Name, long Size, long Modified);
 
-/// <summary>The folder something else keeps in step between devices. Paths use "/". Methods throw <see cref="IOException"/>.</summary>
+/// <summary>The sync folder can't be reached at all, so the whole sync has to wait. Not an <see cref="IOException"/>, which is about one file.</summary>
+public sealed class UnreachableException(Exception? inner = null) : Exception("Google Drive can't be reached. Check your internet connection.", inner);
+
+/// <summary>
+/// The folder that's kept in step between devices. Paths use "/". Methods throw <see cref="IOException"/>, and
+/// ones that need the internet can also throw <see cref="UnreachableException"/> or <see cref="SyncStoppedException"/>.
+/// </summary>
 public interface ISyncFolder
 {
+    /// <summary>How many files to read or write at the same time.</summary>
+    int AtOnce => 1;
+    /// <summary>These files are about to be read, for folders that are quicker if they know.</summary>
+    void Expect(IReadOnlyCollection<string> paths) { }
     bool Exists { get; }
     IReadOnlyList<string> Folders();
     /// <summary>Empty if there's no such folder.</summary>

@@ -6,7 +6,7 @@ Status: built in both apps. Notes, checklists, labels, reminders and photos sync
 
 ## The idea
 
-Devices share a folder, and something else (Syncthing, to begin with) copies it between them. Neatly only reads and writes files. It never contacts a server.
+Devices share a folder. It's either an ordinary folder, which something else such as Syncthing copies between them, or the hidden folder that Google Drive gives each app (see "Google Drive"). Everything else here is the same for both. All of a person's devices must use the same one.
 
 - Each device writes only inside its own subfolder, so two devices never write the same file.
 - Each device's subfolder holds its copy of every note, so losing any one subfolder loses no notes. Photos are stored once, and any device that has one can put it back.
@@ -51,6 +51,23 @@ One random 256-bit sync key encrypts everything. It's made once, by the first de
 
 **Changing the password** rewrites only this device's `key.json`. The old password works until it's changed on every device, and the app must say so. It doesn't lock out someone who already has the key; that needs a new sync folder.
 
+## Google Drive
+
+Every Google account has a hidden folder for each app, `appDataFolder`. Neatly asks only for the `drive.appdata` scope, which can't see anything else in Drive. The folder belongs to the Google Cloud project, not to one client ID, so the Android and Windows clients share it **only while they're in the same project**. (Google doesn't document this. It was tried on 31 December 2026.)
+
+- There are no subfolders. A file's Drive name is its whole path, such as `<deviceId>/notes/<syncId>.nsync`, and its MIME type is `application/octet-stream`. If two files have the same name, use the one changed last, and delete both when deleting that path.
+- **Encryption doesn't change.** The sync password is still needed, so Google can't read the notes. Neatly never sends Google the password or the key.
+- **Listing:** the first time, get `changes/startPageToken` and then list every file. After that ask only for changes since that token, which is one small request when nothing's new. List everything again if the token is refused, and every 6 hours.
+- **New files** get an id from `files/generateIds` first, so trying again after a lost reply can't make a second copy. A 409 means the first try worked.
+- Files over 5 MB need a resumable upload.
+- **Trying again:** wait and retry for 429, 5xx, and 403 with `rateLimitExceeded` or `userRateLimitExceeded`. For 401, get a new access token once. If Drive still can't be reached, stop the whole sync: don't treat files as missing or damaged.
+- Look for changes every 30 seconds while the app is open. Drive can't tell an app without a server that something's new.
+- **Two more reasons to stop and ask:** the person has to sign in again, or their Google storage is full.
+- **Signing in** uses a browser on Windows (loopback address and PKCE) and Google's account picker on Android. When signing in again, refuse a different account. Its hidden folder is a different one.
+- **Turning sync off** forgets the sign-in on that device only. Don't revoke it: that can sign out the person's other devices too.
+
+A Google Cloud project in "Testing" signs people out after 7 days. It has to be "In production" for real use.
+
 ## Encrypted files (`.nsync`)
 
 | Bytes | |
@@ -65,7 +82,7 @@ The authenticated data is the first 25 bytes followed by the file's path in UTF-
 
 Photos hold image data (see Photos). Everything else is UTF-8 JSON. Skip JSON files over 8 MB and photos over 32 MB, and tell the person. Replace unpaired surrogates in text with U+FFFD before writing.
 
-**What the folder still reveals:** how many notes, labels, photos, deletions and devices there are, file sizes and when files change. Syncthing's own file versioning, if turned on, keeps old copies of files, including deleted ones.
+**What the folder still reveals,** to Google too if it's in Drive: how many notes, labels, photos, deletions and devices there are, file sizes and when files change. Syncthing's own file versioning, if turned on, keeps old copies of files, including deleted ones.
 
 ## What's in a file
 
@@ -254,14 +271,16 @@ Before sync is first turned on there's no `deviceId`. At that point, stamp every
 
 ## Built so far
 
-Everything here is built in both apps: `windows/Neatly.Core/Sync/` and `app/.../sync/` are the engine. `SyncRunner.cs` and `FolderSync.kt` decide when it runs, and `SyncPage.xaml` and `SyncScreen.kt` turn it on.
+Everything here is built in both apps: `windows/Neatly.Core/Sync/` and `app/.../sync/` are the engine. `DriveFolder.cs` and `DriveFolder.kt` are the Google Drive folder. `SyncRunner.cs` and `FolderSync.kt` decide when it runs, and `SyncPage.xaml` and `SyncScreen.kt` turn it on.
 
 - `fixtures/sync-merges.json` holds merges and edits that both apps must answer identically. `fixtures/sync-windows/` and `fixtures/sync-android/` are folders each app wrote and both must open.
 - Both apps' tests also run the random histories from `simulate.py` on the real code, and whole simulated devices with late files, failed writes and restarts.
-- `Neatly.exe --check sync report.txt` runs the Windows app's window against a second pretend device.
+- `DriveTests.cs` and `DriveTest.kt` sync through a pretend Google Drive, including one that drops connections, loses answers and refuses requests.
+- `Neatly.exe --check sync report.txt` and `--check google` run the Windows app's window against a second pretend device.
 
 Not done:
 
 - Windows keeps reminders but doesn't show them, and has no locked notes.
 - "After a day, tell the person" about a file that won't open appears on the Sync screen only.
 - It's been tried between an Android emulator and Windows by copying the folder by hand. It hasn't been tried with Syncthing itself, or on a real phone.
+- Signing in on both and sharing the hidden folder were tried with real Google accounts in a small test app, not yet in Neatly itself.

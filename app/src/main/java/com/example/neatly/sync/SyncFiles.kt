@@ -1,6 +1,11 @@
 package com.example.neatly.sync
 
 import com.example.neatly.data.SyncId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -11,6 +16,7 @@ import java.security.SecureRandom
 import java.text.Normalizer
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -105,8 +111,28 @@ class SyncKey(val id: String, val bytes: ByteArray) {
 
 data class FileEntry(val name: String, val size: Long, val modified: Long)
 
-/** The folder something else keeps in step between devices. Paths use "/". Everything may throw [IOException]. */
+/** The sync folder can't be reached at all, so the whole sync has to wait. Not an [IOException], which is about one file. */
+class UnreachableException(cause: Throwable? = null) : Exception("Google Drive can't be reached. Check your internet connection.", cause)
+
+/** Does something to each of them, a few at a time. The first thing to go wrong stops the rest and is thrown. */
+internal suspend fun <T> together(items: Collection<T>, atOnce: Int, work: suspend (T) -> Unit) {
+    if (atOnce <= 1 || items.size <= 1) {
+        for (i in items) { currentCoroutineContext().ensureActive(); work(i) }
+        return
+    }
+    val left = ConcurrentLinkedQueue(items.map { listOf(it) }) // In lists, because a queue can't hold null.
+    coroutineScope { repeat(minOf(atOnce, items.size)) { launch(Dispatchers.IO) { while (true) { ensureActive(); work((left.poll() ?: break)[0]) } } } }
+}
+
+/**
+ * The folder that's kept in step between devices. Paths use "/". Everything may throw [IOException], and
+ * folders that need the internet can also throw [UnreachableException] or [SyncStoppedException].
+ */
 interface SyncFolder {
+    /** How many files to read or write at the same time. */
+    val atOnce: Int get() = 1
+    /** These files are about to be read, for folders that are quicker if they know. */
+    suspend fun expect(paths: Collection<String>) {}
     val exists: Boolean
     fun folders(): List<String>
     /** Empty if there's no such folder. */

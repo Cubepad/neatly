@@ -30,6 +30,8 @@
     <Content Include="..\..\app\src\main\res\font\figtree.ttf" Link="Figtree.ttf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\app\src\main\res\font\bricolage_grotesque.ttf" Link="Titles.ttf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Manifest Include="$(ApplicationManifest)" />
+    <!-- Signing in with Google needs your own file from Google. See the README. -->
+    <EmbeddedResource Include="google-client.json" LogicalName="google-client.json" Condition="Exists('google-client.json')" />
   </ItemGroup>
 
 
@@ -46,6 +48,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Neatly.Core\Neatly.Core.csproj" />
+    <!-- The pretend Google Drive, for the checks. It's empty in release builds. -->
+    <Compile Include="..\Neatly.Core.Tests\FakeDrive.cs" LinkBase="Checks" />
   </ItemGroup>
 
 

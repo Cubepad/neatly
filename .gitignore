@@ -35,3 +35,7 @@ google-services.json
 
 # Logs
 *.log
+
+# The app's own Google client: see windows/README.md
+google-client.json
+client_secret_*.json

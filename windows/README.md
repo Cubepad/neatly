@@ -22,9 +22,20 @@ Restoring a backup adds to what's there. It never removes notes, and restoring t
 
 ## Syncing
 
-Open **Sync** in the menu on the left and follow the steps. [The main README](../README.md#syncing-with-your-pc) has them too. Neatly syncs a few seconds after you change something, when another device's files arrive, and when you close it.
+Open **Sync** in the menu on the left and follow the steps. [The main README](../README.md#syncing-with-your-pc) has them too. Neatly syncs a few seconds after you change something, when you close it, and when another device has something new. With a folder it notices straight away. With Google it looks every 30 seconds and when you come back to the window.
 
 The rules both apps follow are in [`spec/sync.md`](../spec/sync.md).
+
+### Signing in with Google in your own build
+
+Google needs to know which app is asking, and this repository doesn't include that. Without it, the Windows app only offers a folder, and signing in on Android says Google doesn't recognise the app. To set it up, in the [Google Cloud console](https://console.cloud.google.com):
+
+1. Make a project and turn on the Google Drive API.
+2. Under **Google Auth Platform**, fill in the app's details and add the scope `https://www.googleapis.com/auth/drive.appdata`. Then publish the app, so that it's **In production**. While it's in testing, people are signed out after 7 days.
+3. For Windows, make a client of the type **Desktop app**. Download its JSON file, save it as `Neatly.App/google-client.json` and build again. Git ignores that file.
+4. For Android, make a client of the type **Android** in the same project, with the package name `io.github.cubepad.neatly` and the SHA-1 of the key you sign with. There's nothing to download.
+
+Both clients must be in the same project, or the two apps won't see each other's notes.
 
 ## Settings and layout
 
@@ -40,7 +51,7 @@ Reminders, due dates and locked notes. Reminders and due dates are kept and sync
 
 - `Neatly.Core`: notes, storage (`NoteStore.cs`), photos, backups, encryption and merging (`Sync`). No UI.
 - `Neatly.Core.Tests`: tests for storage, and comparisons with results recorded from the Android app in `../fixtures`.
-- `Neatly.App`: the window. `NoteEditor.cs` is the text editor. It holds Neatly's own text, with markers such as `**` hidden, so saving never converts anything. `SyncRunner.cs` decides when to sync.
+- `Neatly.App`: the window. `NoteEditor.cs` is the text editor. It holds Neatly's own text, with markers such as `**` hidden, so saving never converts anything. `SyncRunner.cs` decides when to sync, and `SyncPlace.cs` where.
 
 ## How it looks
 
@@ -58,9 +69,10 @@ dotnet run --project Neatly.App -- --pictures pictures
 dotnet test Neatly.Core.Tests
 dotnet run --project Neatly.App -- --check ../fixtures/backup.json report.txt
 dotnet run --project Neatly.App -- --check sync report.txt
+dotnet run --project Neatly.App -- --check google report.txt
 ```
 
-The last two drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing, and saves pictures of the window beside the report. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
+The last three drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing with a folder, and the `google` one covers signing in and syncing with a pretend Google. Both save pictures of the window beside the report. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
 
 Released builds are trimmed, which can break things that work in debug. To run the check on a trimmed build:
 

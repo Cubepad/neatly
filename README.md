@@ -35,18 +35,31 @@ A private notes app for Android. Your notes, checklists, photos and reminders li
 
 ## Your privacy
 
-- **No account, ads or tracking.** Your notes stay on your phone unless you share them or back them up.
+- **No account, ads or tracking.** Your notes stay on your phone unless you share them, sync them or back them up.
 - **Encrypted.** Your notes and photos are encrypted on your device.
 - **Locked notes.** Put sensitive notes behind your fingerprint, face or screen lock, or lock the whole app. If you remove your phone's screen lock, locked notes can't be recovered.
-- **Rarely online.** Neatly only goes online to fetch link previews, which contacts the linked website. You can turn that off in Settings. Dictation uses your phone's own speech service.
+- **Rarely online.** Neatly only goes online to fetch link previews, which contacts the linked website and can be turned off in Settings, and to sync if you've signed in with Google. Dictation uses your phone's own speech service.
 
 ## Syncing with your PC
 
-Neatly has a [Windows app](windows/README.md), and the two can keep the same notes. It's free, with no account and no Neatly server: a file syncing app such as [Syncthing](https://syncthing.net) copies a folder of encrypted files between your own devices.
+Neatly has a [Windows app](windows/README.md), and the two can keep the same notes. It's free, and there's no Neatly server. Pick one of these and use it on all of your devices.
+
+**With your Google account**
+
+1. On one device, open **Sync** in Neatly (on Android it's in Settings), choose **Sign in with Google** and make a sync password.
+2. Do the same on your other devices, with the same Google account and sync password.
+
+Your notes go in a hidden part of your Google Drive that only Neatly can use. They're encrypted with your sync password first, so Google can't read them, and Neatly can't see anything else in your Drive. To delete them from there, turn off sync on all of your devices, then open [Google Drive](https://drive.google.com) on a computer and go to **Settings** > **Manage apps** > **Neatly** > **Options** > **Delete hidden app data**.
+
+**With a folder**
+
+A file syncing app such as [Syncthing](https://syncthing.net) can copy a folder of encrypted files straight between your devices, with no account.
 
 1. Install a file syncing app on each device, then make a new, empty folder and share it between them.
-2. On one device, open **Sync** in Neatly (on Android it's in Settings), choose that folder and make a sync password.
+2. On one device, open **Sync** in Neatly, choose **Use a folder instead** and that folder, and make a sync password.
 3. When that device's files have arrived on the next one, open **Sync** there, choose the same folder and type the same password.
+
+**Either way**
 
 Notes, checklists, photos, labels and reminders sync. **Locked notes don't:** they stay on the device where you locked them, and locking a note removes it from your other devices. If you change the same text on two devices before they sync, the later one shows and the other is kept in Version history.
 
