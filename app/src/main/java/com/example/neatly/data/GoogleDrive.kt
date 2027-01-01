@@ -46,9 +46,13 @@ object GoogleDrive {
         catch (e: ExecutionException) { throw (e.cause as? ApiException)?.let(::plain) ?: IOException("Google Play services didn't answer", e) }
         catch (e: TimeoutException) { throw UnreachableException(e) }
 
-    private fun plain(e: ApiException): Exception = when {
-        // This app's id and signing key aren't registered with Google: see the README.
-        e.statusCode == CommonStatusCodes.DEVELOPER_ERROR || e.message.orEmpty().contains("28444") -> IOException("Google doesn't recognise this copy of Neatly, so it can't sign in", e)
+    private fun unregistered(e: ApiException) = e.statusCode == CommonStatusCodes.DEVELOPER_ERROR || listOf("28444", "UNREGISTERED").any { it in e.message.orEmpty() }
+
+    /** [asking] is while the person is signing in, when "internal error" nearly always means the app isn't registered. */
+    private fun plain(e: ApiException, asking: Boolean = false): Exception = when {
+        // This app's id and signing key aren't registered with Google: see windows/README.md.
+        unregistered(e) -> IOException("Google doesn't recognise this copy of Neatly, so it can't sign in", e)
+        asking && e.statusCode == CommonStatusCodes.INTERNAL_ERROR -> IOException("Google couldn't sign you in. It may not recognise this copy of Neatly.", e)
         e.statusCode in listOf(CommonStatusCodes.NETWORK_ERROR, CommonStatusCodes.TIMEOUT, CommonStatusCodes.INTERNAL_ERROR, CommonStatusCodes.INTERRUPTED, CommonStatusCodes.CONNECTION_SUSPENDED_DURING_CALL, CommonStatusCodes.RECONNECTION_TIMED_OUT) -> UnreachableException(e)
         // "Cancelled" is also what it says when the account isn't on this device any more.
         e.statusCode in listOf(CommonStatusCodes.CANCELED, CommonStatusCodes.SIGN_IN_REQUIRED, CommonStatusCodes.INVALID_ACCOUNT, CommonStatusCodes.RESOLUTION_REQUIRED) -> SyncStoppedException(SyncProblem.SignedOut)
@@ -69,8 +73,8 @@ object GoogleDrive {
     suspend fun finish(context: Context, data: Intent?): String? {
         if (data == null) return null
         val result = try { Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(data) } catch (e: ApiException) {
-            if (e.statusCode == CommonStatusCodes.CANCELED && !e.message.orEmpty().contains("28444")) return null
-            throw plain(e)
+            if (e.statusCode == CommonStatusCodes.CANCELED && !unregistered(e)) return null
+            throw plain(e, asking = true)
         }
         return email(result)
     }
