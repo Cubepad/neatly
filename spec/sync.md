@@ -282,5 +282,4 @@ Not done:
 
 - Windows keeps reminders but doesn't show them, and has no locked notes.
 - "After a day, tell the person" about a file that won't open appears on the Sync screen only.
-- It's been tried between an Android emulator and Windows by copying the folder by hand. It hasn't been tried with Syncthing itself, or on a real phone.
-- Signing in on both and sharing the hidden folder were tried with real Google accounts in a small test app, not yet in Neatly itself.
+- Google sync has been tried between a real phone and a Windows PC. Folder sync has only been tried with an Android emulator, copying the folder by hand, and not with Syncthing itself.
