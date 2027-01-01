@@ -2,7 +2,7 @@
 
 A private notes app for Android and Windows. Notes, checklists, photos and reminders live in one place, encrypted on your devices. Sync them between your phone and PC for free, or keep them on one device and never sign in to anything.
 
-![The same note, with a photo of a lake, open in Neatly on a Windows PC and on a phone](docs/images/neatly-sync.png)
+![Neatly on a phone and on a Windows PC, with note cards lifting off both screens](docs/images/neatly-portfolio.webp)
 
 [What it does](#what-it-does) · [Android](#on-android) · [Windows](#on-windows) · [Privacy](#your-privacy) · [Syncing](#syncing-with-your-pc) · [Backups](#backing-up-your-notes) · [Installing](#installing) · [The code](#the-code)
 
@@ -75,6 +75,8 @@ The [privacy policy](PRIVACY.md) has the details.
 ## Syncing with your PC
 
 Syncing is free, and there's no Neatly server. Pick one of these and use it on all of your devices.
+
+![The same note, with a photo of a lake, open in Neatly on a Windows PC and on a phone](docs/images/neatly-sync.png)
 
 **With your Google account**
 
