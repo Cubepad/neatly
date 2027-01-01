@@ -24,7 +24,7 @@ public sealed partial class SettingsPage : UserControl
     internal void Update()
     {
         _filling = true;
-        foreach (var p in (StackPanel[])[Colours, Layout, Writing, Notes]) p.Children.Clear();
+        foreach (var p in (StackPanel[])[Colours, Layout, Writing, Notes, Backups]) p.Children.Clear();
 
         Colours.Children.Add(Row("\uE706", "Light or dark", "Follow Windows, or always use one.", Choice(["Same as Windows", "Light", "Dark"], (int)_settings.Mode, i => { _settings.Mode = (ElementTheme)i; _ = _window.ChangeColours(Colours); })));
         Colours.Children.Add(Row("\uE708", "Pure black", "Use a black background in the dark theme.", Switch(_settings.PureBlack, on => { _settings.PureBlack = on; _ = _window.ChangeColours(Colours); })));
@@ -39,6 +39,9 @@ public sealed partial class SettingsPage : UserControl
         Writing.Children.Add(Row("\uE8E9", "Text size", "For the text of the note you're writing.", Amount(85, 135, 5, _settings.TextSize, v => $"{v}%", v => { _settings.TextSize = v; _window.ApplyTextSize(); })));
         Writing.Children.Add(Row("\uE70F", "Start new notes as", "What the pencil button makes.", Choice(["Text note", "Checklist"], _settings.StartWithChecklist ? 1 : 0, i => { _settings.StartWithChecklist = i == 1; _window.NameNewButton(); })));
         Writing.Children.Add(Row("\uE790", "Colour of new notes", "You can still change it on each note.", Choice([.. Palette.Colors.Select(c => c.Name)], Array.FindIndex(Palette.Colors, c => c.Key == _settings.NoteColour), i => _settings.NoteColour = Palette.Colors[i].Key)));
+        Writing.Children.Add(Row("\uE765", "Quick note from any app", _window.QuickKeyWorks ? "This shortcut opens a small note on top of whatever you're doing, while Neatly is open." : "Another app is using this shortcut. Choose a different one.",
+            Choice([.. QuickKey.Choices.Select(c => c.Name), "Off"], _settings.QuickKey ?? QuickKey.Choices.Length, i => { _settings.QuickKey = i < QuickKey.Choices.Length ? i : null; _window.UseQuickKey(); Update(); })));
+        Writing.Children.Add(Row("\uE71B", "Link previews", "Shows a card for each page a note links to. To do that, Neatly opens the page, so its website can tell that someone did.", Switch(_settings.LinkPreviews, on => { _settings.LinkPreviews = on; _window.PreviewsChanged(); })));
         var name = new TextBox { Text = _settings.UserName, PlaceholderText = "Your name", MaxLength = 40, Width = 200, VerticalAlignment = VerticalAlignment.Center };
         name.TextChanged += (_, _) => { if (name.Text.Trim() != _settings.UserName) { _settings.UserName = name.Text; _window.ShowGreeting(); } };
         Writing.Children.Add(Row("\uE77B", "Your name", "For the greeting above your notes.", name));
@@ -47,11 +50,27 @@ public sealed partial class SettingsPage : UserControl
         if (!_window.RemindersAllowed) Notes.Children.Add(Row("\uE7ED", "Reminders can't be shown", "Notifications from Neatly are turned off in Windows.", Press("Turn on", MainWindow.OpenNotificationSettings)));
         Notes.Children.Add(Row("\uE74D", "Empty the trash after", "Older notes are deleted for good the next time Neatly opens or syncs." + (_window.Syncing.On ? " Your synced devices use the longest time set on any of them." : ""),
             Choice([.. Settings.TrashChoices.Select(d => $"{d} days")], Array.IndexOf(Settings.TrashChoices, _settings.TrashDays), i => { _settings.TrashDays = Settings.TrashChoices[i]; _window.ApplyTrashDays(); })));
-        Notes.Children.Add(Row("\uEDE1", "Back up notes", "Save a copy you can open on this PC or on Android. Photos aren't included.", Press("Back up", _window.SaveBackup)));
-        Notes.Children.Add(Row("\uE8B5", "Restore a backup", "Adds the notes in it to yours. Nothing is replaced or removed.", Press("Choose file", _window.PickBackup)));
+        AddBackupRows();
         About.Text = $"Neatly {System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(2)} for Windows";
         _filling = false;
         ShowTiles();
+        ShowMine();
+    }
+
+    private void AddBackupRows()
+    {
+        var every = _settings.BackupEvery;
+        Backups.Children.Add(Row("\uE823", "Automatic backups", $"While Neatly is open, it saves a copy locked with a password and keeps the newest {Neatly.Core.BackupFolder.Keep}. Photos and locked notes aren't included.",
+            Choice(["Off", "Every day", "Every week"], Array.IndexOf(Settings.BackupChoices, every), async i => { await _window.SetBackups(Settings.BackupChoices[i]); Update(); })));
+        if (every > 0)
+        {
+            Backups.Children.Add(Row("\uE8B7", "Backup folder", _settings.BackupTo ?? "", Press("Change", async () => { if (await _window.PickBackupFolder()) await _window.BackUpNow(asked: true); })));
+            Backups.Children.Add(Row("\uE8D7", "Backup password", "Changing it only affects backups made from now on.", Press("Change", async () => { if (await _window.PickBackupPassword()) _window.Say("Backup password changed"); })));
+            var last = _settings.BackedUpAt is { } at ? $"{at.LocalDateTime:d MMMM}, {at.LocalDateTime:t}" : "Not yet";
+            Backups.Children.Add(Row("\uE777", "Last automatic backup", _settings.BackupProblem is { } problem ? $"{last}. The latest try didn't work: {problem}." : last, Press("Back up now", () => _window.BackUpNow(asked: true))));
+        }
+        Backups.Children.Add(Row("\uEDE1", "Save a backup", "A copy you can open on this PC or on Android. Photos and locked notes aren't included.", Press("Choose where", _window.SaveBackup)));
+        Backups.Children.Add(Row("\uE8B5", "Restore a backup", "Adds the notes in it to yours. Nothing is replaced or removed.", Press("Choose file", _window.PickBackup)));
     }
 
     internal void ScrollTo(double to) => Scroll.ChangeView(null, to, null, true);
@@ -64,19 +83,10 @@ public sealed partial class SettingsPage : UserControl
         _filling = true;
         Tiles.Items.Clear();
         var dark = ActualTheme == ElementTheme.Dark;
-        foreach (var theme in Themes.All)
+        foreach (var theme in Themes.With(_settings.MyThemes))
         {
-            var (desk, card, strong, soft, quiet) = Themes.Sample(theme, dark);
-            static Border Bar(Windows.UI.Color c, double width, double height) => new() { Background = new SolidColorBrush(c), Width = width, Height = height, CornerRadius = new(height / 2), HorizontalAlignment = HorizontalAlignment.Left };
-            var small = (CornerRadius)Application.Current.Resources["ControlCornerRadius"];
-            var page = new Border { Background = new SolidColorBrush(card), CornerRadius = small, Width = 52, Padding = new(8, 9, 8, 8), Child = new StackPanel { Spacing = 5, Children = { Bar(strong, 30, 5), Bar(quiet, 36, 3), Bar(quiet, 24, 3) } } };
-            var picture = new Border
-            {
-                Background = new SolidColorBrush(desk), CornerRadius = small, Height = 62, Padding = new(8), BorderThickness = new(1), BorderBrush = Palette.Theme("CardStrokeBrush", dark),
-                Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Children = { page, new Border { Background = new SolidColorBrush(soft), CornerRadius = small, Width = 26, Height = 26, VerticalAlignment = VerticalAlignment.Bottom, Child = new FontIcon { Glyph = "\uE70F", FontSize = 11, Foreground = new SolidColorBrush(strong) } } } },
-            };
             var item = new GridViewItem { Width = 116, Padding = new(6), Margin = new(0, 0, 6, 6), HorizontalContentAlignment = HorizontalAlignment.Stretch, Tag = theme,
-                Content = new StackPanel { Spacing = 6, Children = { picture, new TextBlock { Text = theme.Name, Style = Look("SmallText"), HorizontalTextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.NoWrap } } } };
+                Content = new StackPanel { Spacing = 6, Children = { ThemeForm.Picture(theme, dark), new TextBlock { Text = theme.Name, Style = Look("SmallText"), HorizontalTextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.NoWrap } } } };
             AutomationProperties.SetName(item, theme.Name);
             Tiles.Items.Add(item);
             if (theme == _settings.Colours) Tiles.SelectedItem = item;
@@ -90,8 +100,42 @@ public sealed partial class SettingsPage : UserControl
     {
         if (_filling || (Tiles.SelectedItem as GridViewItem)?.Tag is not ColourTheme theme) return;
         _settings.Colours = theme;
+        ShowMine();
         _ = _window.ChangeColours(Tiles.SelectedItem as FrameworkElement);
     }
+
+    /// <summary>The theme in use can be changed if it's one of yours.</summary>
+    private void ShowMine() => EditTheme.Visibility = _settings.MyThemes.Any(t => t.Key == _settings.Colours.Key) ? Visibility.Visible : Visibility.Collapsed;
+    private void OnNewTheme(object sender, RoutedEventArgs e) => _ = MakeTheme(null);
+    private void OnEditTheme(object sender, RoutedEventArgs e) => _ = MakeTheme(_settings.Colours);
+
+    private async Task MakeTheme(ColourTheme? from)
+    {
+        var form = new ThemeForm(from);
+        var dialog = new ContentDialog { Title = from == null ? "Make a theme" : "Edit theme", Content = form, PrimaryButtonText = from == null ? "Save and use" : "Save", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary };
+        if (from != null) dialog.SecondaryButtonText = "Delete";
+        var answer = await _window.Show(dialog);
+        if (answer == ContentDialogResult.Primary) KeepTheme(form.Theme);
+        else if (answer == ContentDialogResult.Secondary) DropTheme(from!);
+    }
+
+    internal void KeepTheme(ColourTheme theme)
+    {
+        var mine = _settings.MyThemes.ToList();
+        if (mine.FindIndex(t => t.Key == theme.Key) is >= 0 and var at) mine[at] = theme; else mine.Add(theme);
+        (_settings.MyThemes, _settings.Colours) = (mine, theme);
+        Recolour();
+    }
+
+    internal void DropTheme(ColourTheme theme)
+    {
+        var was = _settings.MyThemes;
+        (_settings.MyThemes, _settings.Colours) = ([.. was.Where(t => t.Key != theme.Key)], Themes.All[0]);
+        Recolour();
+        _window.Say($"\u201C{theme.Name}\u201D deleted", () => { _settings.MyThemes = was; _settings.Colours = theme; Recolour(); });
+    }
+
+    private void Recolour() { ShowTiles(); ShowMine(); _ = _window.ChangeColours(Tiles); }
 
     // ---- Rows --------------------------------------------------------------------------------
 

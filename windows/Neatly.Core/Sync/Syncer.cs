@@ -459,6 +459,9 @@ public sealed class Syncer
             // One that's being edited waits until it's been saved, and a blank one until there's something in it.
             if (!n.Dirty && _store.IsStored(n.Id) && !(n.IsBlank && !_docs.ContainsKey(n.Id)))
                 Take(n.Id, SyncDoc.NoteKind, n.ChangedAt, was => LocalChanges.Absorb(was, n.Id, NotMovedOn(was, NoteStore.Local(n)), _state.DeviceId, KnowsLabel));
+        // Locking a note takes it out of sync: to the other devices, it's deleted. Removing the lock brings it back.
+        foreach (var (id, at) in _store.LockedIds)
+            if (_docs.GetValueOrDefault(id) is { Doc.Gone: false } e) Set(id, e, LocalChanges.Delete(e.Doc, id, SyncDoc.NoteKind, at, _state.DeviceId));
         foreach (var (id, (kind, at)) in _store.Deletions)
         {
             if (kind is not (SyncDoc.NoteKind or SyncDoc.LabelKind)) continue;
@@ -499,7 +502,7 @@ public sealed class Syncer
         foreach (var f in files.ToList())
         {
             var note = _store.Find(f.Id);
-            if (f.Doc!.Kind == SyncDoc.NoteKind && (note != null ? note.Dirty || IsHeld(note) : _store.IsStored(f.Id))) continue; // Not marked as read, so it's here again next time.
+            if (f.Doc!.Kind == SyncDoc.NoteKind && (note != null ? note.Dirty || IsHeld(note) : _store.IsStored(f.Id) && !(f.Doc.Gone && _docs.GetValueOrDefault(f.Id)?.Doc.Gone == true))) continue; // Not marked as read, so it's here again next time. Agreeing that a locked note is gone is fine, though.
             var e = _docs.GetValueOrDefault(f.Id);
             if (e != null && e.Doc.Kind != f.Doc.Kind) continue;
             var lost = new List<Content>();

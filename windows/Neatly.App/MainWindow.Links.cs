@@ -148,7 +148,7 @@ public sealed partial class MainWindow
         foreach (var f in from)
         {
             var b = new Button { Content = new TextBlock { Text = Name(f), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 }, Style = (Style)Root.Resources["DueChip"], Padding = new(10, 5, 10, 6) };
-            b.Click += (_, _) => { if (!Store.Notes.Contains(f)) return; if (Belongs(f)) Open(f); else Reveal(f); };
+            b.Click += (_, _) => { if (!Store.Has(f)) return; if (Belongs(f)) Open(f); else Reveal(f); };
             BackLinkRow.Children.Add(b);
         }
     }

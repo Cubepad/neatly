@@ -18,8 +18,10 @@ internal static class Pictures
     /// <summary>Windows leaves the material behind the window out of these, so they get a plain background in its place.</summary>
     public static async Task Take(UIElement what, string file)
     {
-        if (what is Panel p) p.Background = Palette.Theme("DeskSolidBrush", p.ActualTheme == ElementTheme.Dark);
+        var bare = what as Panel is { Background: null } none ? none : null;
+        if (bare is { } p) p.Background = Palette.Theme("DeskSolidBrush", p.ActualTheme == ElementTheme.Dark);
         var target = new RenderTargetBitmap(); await target.RenderAsync(what);
+        bare?.ClearValue(Panel.BackgroundProperty);
         var pixels = (await target.GetPixelsAsync()).ToArray();
         await File.WriteAllBytesAsync(file, await SyncCheck.Encode(pixels, target.PixelWidth, target.PixelHeight, BitmapAlphaMode.Premultiplied));
     }
@@ -128,6 +130,40 @@ internal static class Pictures
                 window.Narrow(new(), null); window.SearchBox.Text = ""; await Task.Delay(200);
                 Size(860, 600); window.Narrow(new() { Links = true }, null); await Shot("search-small"); window.PickAll(); await Shot("picking-small"); window.StopPicking(); window.Narrow(new(), null); Size(1240, 800);
             }
+            if (part == "locked")
+            {
+                Hello.Pretend = _ => (HelloAnswer.Yes, [1, 2, 3]);
+                window.GoToLocked(); await Both("locked-none");
+                var code = store.MakeVault([1, 2, 3]); await Inset(() => { var f = window.CodeForm(code); f.Width = 400; return f; }, "code");
+                window.GoToLocked(); await Both("locked-empty"); store.Lock(trip, false); store.Lock(shop, false); window.GoToLocked(); window.Open(trip); await Both("locked-open"); Size(860, 600); await Shot("locked-open-small");
+                window.ShutLocked(); await Shot("locked-shut-small"); Size(1240, 800); await Both("locked-shut");
+            }
+            if (part == "more")
+            {
+                window.PreviewWeb = new PretendWeb(await Lake(600, 400));
+                var links = Text("Trip links", "Look at these before we book:\nhttps://example.com/cabins\nhttps://trains.example.org/timetable\nhttps://gone.example.net/page", "default", travel);
+                window.SaveNow(); window.Open(links); await Task.Delay(1500); await Both("previews");
+                Size(860, 600); await Shot("previews-small"); Size(1240, 800);
+                window.Sketch(); await Both("sketch-empty"); var pad = window.Pad!; await Doodle(pad); await Both("sketch"); Size(860, 600); await Shot("sketch-small"); Size(1240, 800); await Task.Delay(400);
+                await pad.Finish(); await Task.Delay(1200); await Shot("sketched");
+                root.RequestedTheme = ElementTheme.Dark; await Task.Delay(300); window.Sketch(); await Doodle(window.Pad!); await Task.Delay(400); await Take(root, Path.Combine(to, "sketch-in-dark.png")); await window.Pad!.Finish(); await Task.Delay(600); root.RequestedTheme = ElementTheme.Light;
+                window.Open(trip); await Task.Delay(300); await ShareOf(trip, "share-text"); await ShareOf(shop, "share-list"); await ShareOf(lake, "share-photo");
+                foreach (var n in (Note[])[lake, shop]) { window.KeepOnTop(n); await Task.Delay(700); await Take(window.Smalls[^1].Content, Path.Combine(to, $"small-{n.Title.Split(' ')[0]}.png")); }
+                root.RequestedTheme = ElementTheme.Dark; window.SaveNow(); await Task.Delay(300); foreach (var s in window.Smalls.ToList()) { s.Dress(); await Task.Delay(200); await Take(s.Content, Path.Combine(to, $"small-{s.Title.Split(' ')[0]}-dark.png")); s.Shut(); }
+                root.RequestedTheme = ElementTheme.Light; window.QuickNote(); await Task.Delay(600); await Take(window.Smalls[0].Content, Path.Combine(to, "quick.png")); window.Smalls[0].Shut();
+                window.ShowHelp(); await Both("help"); window.ShowSettings(true); await Task.Delay(300);
+                window.Choices.BackupTo = @"C:\Users\Sam\OneDrive\Neatly backups"; window.Choices.SetBackupPassword("a pretend one"); window.Choices.BackupEvery = 1; window.Choices.BackedUpAt = DateTimeOffset.Now.AddHours(-3); window.SettingsPane.Update();
+                window.SettingsPane.KeepTheme(new("my-1", "Fuchsia Pop", 330, 0.18)); await Both("my-theme"); window.ScrollSettings(1500); await Both("backups"); window.ScrollSettings(0);
+                await Inset(() => new ThemeForm(null), "theme-form"); window.Choices.Colours = Themes.All[0]; window.ApplyColours();
+
+                async Task ShareOf(Note n, string name)
+                {
+                    var form = await window.ShareForm(n); root.RequestedTheme = ElementTheme.Dark; await Task.Delay(50); var next = await window.ShareForm(n); root.RequestedTheme = ElementTheme.Light; await Task.Delay(50); var forms = new Queue<FrameworkElement>([form.Content, next.Content]);
+                    await Inset(forms.Dequeue, name);
+                    var panel = new Grid { Children = { (await window.ShareForm(n)) is var last ? last.Content : null! } }; ((Panel)root).Children.Add(panel); await Task.Delay(500);
+                    await File.WriteAllBytesAsync(Path.Combine(to, name + "-result.png"), await last.Take()); ((Panel)root).Children.Remove(panel);
+                }
+            }
             if (Want("film")) await Film(window, to, trip, shop, lake, paint);
             if (Want("screens")) {
             window.Open(trip); await Both("note");
@@ -195,6 +231,35 @@ internal static class Pictures
     }
 
     [DllImport("user32.dll")] private static extern bool ClientToScreen(nint window, ref Windows.Graphics.PointInt32 point);
+
+    /// <summary>A little drawing of a cabin under the sun.</summary>
+    internal static Task Doodle(SketchPad pad)
+    {
+        static Windows.Foundation.Point[] Arc(double x, double y, double r, double from, double to) => [.. Enumerable.Range(0, 25).Select(i => from + (to - from) * i / 24).Select(a => new Windows.Foundation.Point(x + r * Math.Cos(a), y + r * Math.Sin(a)))];
+        pad.Draw([new(300, 380), new(300, 260), new(400, 180), new(500, 260), new(500, 380), new(300, 380)], 0, 1);
+        pad.Draw([new(380, 380), new(380, 310), new(425, 310), new(425, 380)], 1, 0);
+        pad.Draw(Arc(620, 160, 40, 0, Math.Tau), 6, 2); pad.Draw([new(620, 160)], 4, 2);
+        pad.Draw([.. Enumerable.Range(0, 60).Select(i => new Windows.Foundation.Point(200 + i * 8, 400 + 8 * Math.Sin(i / 3.0)))], 3, 1);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Two pages and one that isn't there.</summary>
+    internal sealed class PretendWeb(byte[] picture) : HttpMessageHandler
+    {
+        public int Asked;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken stop)
+        {
+            Interlocked.Increment(ref Asked);
+            static HttpResponseMessage Page(string html) => new() { Content = new StringContent(html, System.Text.Encoding.UTF8, "text/html") };
+            return Task.FromResult((r.RequestUri!.Host, r.RequestUri.AbsolutePath) switch
+            {
+                (_, "/lake.png") => new() { Content = new ByteArrayContent(picture) },
+                ("example.com", _) => Page("<meta property='og:title' content='Lakeside cabins for two to six people'><meta property='og:description' content='Wood stoves, rowing boats and no wifi. Open from April.'><meta property='og:site_name' content='Cabin Club'><meta property='og:image' content='/lake.png'>"),
+                ("trains.example.org", _) => Page("<title>Timetable: every train this spring, with changes at weekends</title>"),
+                _ => new(System.Net.HttpStatusCode.NotFound),
+            });
+        }
+    }
 
     /// <summary>What's really on the screen where something is, to compare with later. Its properties can say one thing and Windows show another.</summary>
     internal static byte[] Look(Window window, FrameworkElement e)

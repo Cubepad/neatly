@@ -37,7 +37,7 @@ A private notes app for Android. Your notes, checklists, photos and reminders li
 
 - **No account, ads or tracking.** Your notes stay on your phone unless you share them, sync them or back them up.
 - **Encrypted.** Your notes and photos are encrypted on your device.
-- **Locked notes.** Put sensitive notes behind your fingerprint, face or screen lock, or lock the whole app. If you remove your phone's screen lock, locked notes can't be recovered.
+- **Locked notes.** Put sensitive notes behind your fingerprint, face or screen lock, or lock the whole app. If you remove your phone's screen lock, locked notes can't be recovered. On Windows they open with Windows Hello, and a recovery code opens them if your PIN is reset.
 - **Rarely online.** Neatly only goes online to fetch link previews, which contacts the linked website and can be turned off in Settings, and to sync if you've signed in with Google. Dictation uses your phone's own speech service.
 
 ## Syncing with your PC

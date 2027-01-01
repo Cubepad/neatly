@@ -224,6 +224,7 @@ public sealed partial class MainWindow
         AppWindow.TitleBar.PreferredTheme = _settings.Mode switch { ElementTheme.Light => TitleBarTheme.Light, ElementTheme.Dark => TitleBarTheme.Dark, _ => TitleBarTheme.UseDefaultAppMode };
         if (_store == null) return;
         Editor.ShowAgain();
+        foreach (var s in _smalls.ToList()) { s.Dress(); s.Text.ShowAgain(); }
         Refresh();
         Tint();
     }

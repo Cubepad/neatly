@@ -1,6 +1,6 @@
 # Neatly for Windows
 
-A WinUI 3 app for writing, finding and organising notes. It keeps its own encrypted notes, syncs them with the Android app, and can restore that app's backups.
+A WinUI 3 app for writing, finding and organising notes. **Help**, in its menu, explains every feature. It keeps its own encrypted notes, syncs them with the Android app, and can restore that app's backups.
 
 ## Installing it
 
@@ -16,9 +16,32 @@ To run it without installing, use `dotnet run --project Neatly.App`. The command
 
 ## Your notes
 
-They're in `%LOCALAPPDATA%\Neatly`. Each note is encrypted with a key that Windows locks to your account, so the files are no use on another PC or after reinstalling Windows. **Use Back up notes, in Settings, to keep a copy you can open elsewhere.** Backups work in both apps.
+They're in `%LOCALAPPDATA%\Neatly`. Each note is encrypted with a key that Windows locks to your account, so the files are no use on another PC or after reinstalling Windows. **Use Backups, in Settings, to keep a copy you can open elsewhere.** Neatly can make one every day or week by itself, locked with a password, and keeps the newest seven. Backups work in both apps. They don't contain photos or locked notes.
 
 Restoring a backup adds to what's there. It never removes notes, and restoring the same one twice changes nothing.
+
+## Getting around
+
+| | |
+| --- | --- |
+| Alt + Left, Alt + Right | Back and forward, as do the arrows at the top and a mouse's side buttons |
+| Esc | Close the open note when it covers the list |
+| Ctrl + N, Ctrl + Shift + N | New note, new checklist |
+| F1 | Help |
+
+Clicking where you already are in the menu, such as **Notes**, closes the open note and shows the list again.
+
+## Quick notes and notes on top
+
+Ctrl + Alt + N opens a small note over whatever app you're in, as long as Neatly is open. Settings has other shortcuts, in case another app uses that one. To keep a note you already have above other windows, choose **Keep on top** in its **⋯** menu.
+
+## Locked notes
+
+Choose **Lock** in a note's **⋯** menu. It moves to **Locked**, which opens with Windows Hello: your face, fingerprint or PIN. Locked notes lock again when you lock the PC, when it sleeps, or five minutes after you leave them. They don't show in searches, links or screenshots, and they don't sync, so locking a note removes it from your other devices.
+
+**Keep the recovery code.** You get it the first time you lock a note. If your Windows PIN is reset, Windows throws away the key that opens these notes, and the code is the only other way in. The key button in **Locked** makes a new one.
+
+They're encrypted a second time with a key that's only in memory while they're open. `Hello.cs` asks Windows Hello to sign some fixed words, and the signature unlocks that key. `NoteStore.Locked.cs` has the rest.
 
 ## Checklists
 
@@ -39,6 +62,8 @@ The button beside the search box filters by where a note is, its type, label, co
 To select several notes, Ctrl + click a card, or right-click it and choose **Select**. Shift + click selects everything up to there. You can then pin, colour, label, archive, copy, merge or delete them together.
 
 Type `[[` in a note to link to another one. **Linked from**, at the bottom of a note, lists the notes that link to it. To start from a template, use the arrow beside the new note button. To make your own, open a note's **⋯** menu and choose **Save as a template**. Templates stay on this PC.
+
+**Draw a sketch** and **Share as a picture** are in the **⋯** menu too. Links in a note show a preview of their page. Neatly has to open the page for that, so the website can tell that someone did. Settings can turn previews off.
 
 Right-click a label to change its name, colour or icon. Those sync.
 
@@ -80,13 +105,9 @@ For whoever works on this: `Reminding.cs` has the notifications, the scheduled t
 
 ## Settings and layout
 
-**Settings**, at the bottom of the menu, has the Android app's colour themes, light, dark and pure black, how the cards and the open note share the window, text size, what new notes start as, and backups. They're kept on this PC and don't sync.
+**Settings**, at the bottom of the menu, has the Android app's colour themes and your own, light, dark and pure black, how the cards and the open note share the window, text size, what new notes start as, and backups. They're kept on this PC and don't sync.
 
 Drag the space between the list and the note to change their widths. F9 hides the note, so the cards get the whole window and a note opens over them. Esc goes back.
-
-## Not here yet
-
-Locked notes. Locked notes never leave the device where they were locked. Backups don't contain photos or locked notes.
 
 ## The code
 
@@ -110,7 +131,7 @@ To see every screen in light and dark with made-up notes:
 dotnet run --project Neatly.App -- --pictures pictures
 ```
 
-Add `screens`, `remind`, `find`, `themes` or `film` to the end for only some of them. The film is a few frames of each animation.
+Add `screens`, `remind`, `find`, `themes`, `more`, `locked` or `film` to the end for only some of them. The film is a few frames of each animation.
 
 ## Testing
 
@@ -121,7 +142,7 @@ dotnet run --project Neatly.App -- --check sync report.txt
 dotnet run --project Neatly.App -- --check google report.txt
 ```
 
-The last three drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing with a folder, and the `google` one covers signing in and syncing with a pretend Google. Both save pictures of the window beside the report. The first takes a minute or two: add `everyday`, `reminders`, `finding` or `large` to the end for a part of it, which can run at the same time. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
+The last three drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing with a folder, and the `google` one covers signing in and syncing with a pretend Google. Both save pictures of the window beside the report. The first takes a minute or two: add `everyday`, `reminders`, `finding`, `moving`, `more`, `small`, `locked` or `large` to the end for a part of it, and two can run at the same time. Windows Hello can't be tested this way, so a stand-in answers for it. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
 
 Released builds are trimmed, which can break things that work in debug. To run the check on a trimmed build:
 

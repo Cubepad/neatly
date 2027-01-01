@@ -29,6 +29,9 @@ public sealed class Note
     /// <summary>Has changes that <see cref="NoteStore.Save"/> hasn't written yet.</summary>
     public bool Dirty { get; internal set; }
 
+    /// <summary>A locked note whose text can't be read now. See NoteStore.Locked.cs.</summary>
+    public bool IsSealed => _json.ContainsKey("sealed");
+
     public string Id => Str(_json, "syncId");
     public string Title { get => _title; set { if (_title != value) { _json["title"] = _title = value; Touch(); } } }
     public string Content { get => _content; set { if (_content != value) { _json["content"] = _content = value; Touch(); } } }
@@ -61,6 +64,9 @@ public sealed class Note
 
     /// <summary>The names of its photos, in order. See <see cref="PhotoStore"/>. One from another device may not have arrived yet.</summary>
     public IReadOnlyList<string> Photos => [.. (_json["photos"] as JsonArray ?? []).Select(p => p is JsonValue v && v.TryGetValue(out string? s) ? s : null).OfType<string>()];
+
+    /// <summary>Whether this note shows previews of its links.</summary>
+    public bool ShowLinkPreviews { get => !_json.ContainsKey("showLinkPreviews") || Bool(_json, "showLinkPreviews"); internal set => Set("showLinkPreviews", value); }
 
     internal void SetPhotos(IReadOnlyList<string> names)
     {

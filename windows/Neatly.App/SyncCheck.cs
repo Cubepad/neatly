@@ -242,7 +242,7 @@ internal static class SyncCheck
     internal static IRandomAccessStream Open(byte[] bytes) => new MemoryStream(bytes).AsRandomAccessStream();
     private static async Task<(uint Width, uint Height)> Size(byte[] image) { var d = await BitmapDecoder.CreateAsync(Open(image)); return (d.PixelWidth, d.PixelHeight); }
 
-    private static Task<byte[]> Picture(int width, int height, bool clear)
+    internal static Task<byte[]> Picture(int width, int height, bool clear)
     {
         var pixels = new byte[width * height * 4];
         for (var y = 0; y < height; y++)

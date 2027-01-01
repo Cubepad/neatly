@@ -47,14 +47,14 @@ public sealed partial class NoteStore
     public void ExpectReminders(long? now = null) => InTransaction(() =>
     {
         var time = now ?? Now;
-        foreach (var n in _notes.Values.Where(n => n.ReminderAt != null && !n.IsTrashed && _stored.Contains(n.Id)).ToList())
+        foreach (var n in Everything.Where(n => n.ReminderAt != null && !n.IsTrashed && _stored.Contains(n.Id)).ToList())
         {
             var was = _waiting.GetValueOrDefault(n.Id);
             // One that had already passed when it got here, such as from a backup, has gone off somewhere else.
             if (n.ReminderAt <= time && was?.At != n.ReminderAt && Repeats.Next(n.Repeat, n.ReminderAt!.Value, time) is { } next) Change([n], x => x.ReminderAt = next);
             SetWaiting(n.Id, n.ReminderAt > time || was?.At == n.ReminderAt ? n.ReminderAt : null, n.Repeat == Repeats.None ? null : was?.Again);
         }
-        foreach (var id in _waiting.Keys.Where(id => !_notes.TryGetValue(id, out var n) || n.ReminderAt == null || n.IsTrashed).ToList()) SetWaiting(id, null, null);
+        foreach (var id in _waiting.Keys.Where(id => Any(id) is not { } n || n.ReminderAt == null || n.IsTrashed).ToList()) SetWaiting(id, null, null);
     });
 
     /// <summary>When the next one goes off, which may have passed, or null if there are none.</summary>
@@ -65,7 +65,7 @@ public sealed partial class NoteStore
     {
         ExpectReminders(now);
         return [.. _waiting.Where(w => w.Value.At <= (now ?? Now) || w.Value.Again <= (now ?? Now))
-            .Select(w => new DueReminder(_notes[w.Key], w.Value.At <= (now ?? Now) ? w.Value.At!.Value : w.Value.Again!.Value)).OrderBy(d => d.At)];
+            .Select(w => new DueReminder(Any(w.Key)!, w.Value.At <= (now ?? Now) ? w.Value.At!.Value : w.Value.Again!.Value)).OrderBy(d => d.At)];
     }
 
     /// <summary>It's been shown. One that repeats moves on to its next time.</summary>

@@ -20,7 +20,14 @@ public sealed class PhotoStore
     // A copy, because the store wipes its own when it closes and a photo may still be arriving.
     private readonly byte[] _key;
 
+    private volatile bool _wiped;
+    /// <summary>Where locked notes' photos are, while those can be read. Names are never the same in both.</summary>
+    internal volatile PhotoStore? Locked;
+
     internal PhotoStore(string folder, byte[] key) => (_folder, _key) = (folder, [.. key]);
+
+    internal void Wipe() { _wiped = true; CryptographicOperations.ZeroMemory(_key); }
+    internal void Delete(string name) { try { File.Delete(At(name)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* CleanUp gets it. */ } }
 
     private string At(string name) => LocalChanges.IsPhotoName(name) ? Path.Combine(_folder, name + Extension) : throw new ArgumentException("Bad photo name");
 
@@ -28,11 +35,12 @@ public sealed class PhotoStore
     public HashSet<string> Names() => !Directory.Exists(_folder) ? []
         : [.. Directory.EnumerateFiles(_folder, "*" + Extension).Select(f => Path.GetFileNameWithoutExtension(f)).Where(LocalChanges.IsPhotoName)];
 
-    public bool Has(string name) => File.Exists(At(name));
+    public bool Has(string name) => File.Exists(At(name)) || Locked?.Has(name) == true;
 
     /// <summary>The JPEG or PNG, or null if it isn't here or is damaged.</summary>
     public byte[]? Read(string name)
     {
+        if (Locked is { } locked && !File.Exists(At(name)) && locked.Has(name)) return locked.Read(name);
         try
         {
             var data = File.ReadAllBytes(At(name));
@@ -51,7 +59,11 @@ public sealed class PhotoStore
         var file = At(name);
         var data = new byte[Iv + image.Length + Tag];
         RandomNumberGenerator.Fill(data.AsSpan(0, Iv));
-        using (var aes = new AesGcm(_key, Tag)) aes.Encrypt(data.AsSpan(0, Iv), image, data.AsSpan(Iv, image.Length), data.AsSpan(^Tag..), Encoding.UTF8.GetBytes("photo/" + name));
+        using (var aes = new AesGcm(_key, Tag))
+        {
+            if (_wiped) throw new StoreException("Locked notes are locked"); // Checked once the key's been copied, so it can't be half gone.
+            aes.Encrypt(data.AsSpan(0, Iv), image, data.AsSpan(Iv, image.Length), data.AsSpan(^Tag..), Encoding.UTF8.GetBytes("photo/" + name));
+        }
         Directory.CreateDirectory(_folder);
         var temp = file + ".tmp";
         using (var f = new FileStream(temp, FileMode.Create)) { f.Write(data); f.Flush(flushToDisk: true); }
@@ -59,9 +71,9 @@ public sealed class PhotoStore
     }
 
     /// <summary>Saves a new photo and returns its name.</summary>
-    public string Add(byte[] image)
+    public string Add(byte[] image, bool sketch = false)
     {
-        var name = SyncId.New();
+        var name = (sketch ? "sk-" : "") + SyncId.New(); // As Android names them.
         Save(name, image);
         return name;
     }

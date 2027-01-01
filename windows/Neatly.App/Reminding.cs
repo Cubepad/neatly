@@ -261,7 +261,7 @@ internal static class Away
         if (wanted.IsCancellationRequested) return; // The window takes it from here.
         var words = new Settings(prefs).RemindersShowText;
         var refused = false;
-        foreach (var due in store.DueReminders()) if (reminding.Show(due, words)) store.WentOff(due.Note); else refused = true;
+        foreach (var due in store.DueReminders()) if (reminding.Show(due, words && !store.IsLocked(due.Note))) store.WentOff(due.Note); else refused = true;
         reminding.Tidy(store);
         reminding.WakeAt(refused ? Reminding.Later : store.NextReminder);
     }

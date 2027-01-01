@@ -167,6 +167,12 @@ public sealed partial class MainWindow
     internal void AddItemFirst() => AddItem(_note!, null, "Sand the doors");
     internal void ShowNothing() => Shut();
     internal bool SettingsShown => _page == Options;
+    internal bool HelpShown => _page == Guide;
+    internal SettingsPage SettingsPane => Options;
+    internal string PreviewTexts => Previews.Visibility != Visibility.Visible ? "" : string.Join("\n", PreviewRow.Children.OfType<Button>().SelectMany(b => ((StackPanel)((Grid)b.Content).Children[1]).Children.OfType<TextBlock>()).Select(t => t.Text));
+    internal bool PreviewsOpen => PreviewScroll.Visibility == Visibility.Visible;
+    internal string? PreviewsAsk => PreviewsSwitch.Content as string;
+    internal void TogglePreviews() => OnPreviewsSwitch(this, new());
     internal void ClickMenu(string name)
     {
         var item = Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>().First(i => i.Content as string == name);

@@ -26,7 +26,7 @@ public sealed partial class MainWindow
 
     internal void Open(Note note)
     {
-        if (note == _note) return;
+        if (note == _note || _smalls.Find(s => s.Note == note) is { } small && !small.Shut() || !Has(note)) return;
         var (left, had) = (PlaceOf(_note), _note != null);
         if (!Leave()) { Refresh(); return; }
         CloseFind(stay: false); HideLinks();
@@ -74,7 +74,7 @@ public sealed partial class MainWindow
         if (report.ChangedNotes.Count == 0 && !report.LabelsChanged) return;
         if (note != null && report.ChangedNotes.Contains(note.Id))
         {
-            if (!Store.Notes.Contains(note)) { Shut(); Say("That note was deleted on another device"); }
+            if (!Store.Has(note)) { Shut(); Say("That note was deleted on another device"); }
             else ShowAgain(note, untouched);
         }
         Refresh();
@@ -91,8 +91,8 @@ public sealed partial class MainWindow
     /// <summary>Goes to a note, wherever it is.</summary>
     private void Reveal(Note note)
     {
-        if (!Store.Notes.Contains(note) || !Leave()) return;
-        Go(note.IsTrashed ? Section.Trash : note.IsArchived ? Section.Archive : Section.Notes);
+        if (!Store.Has(note) || !Leave()) return;
+        Go(Home(note));
         BuildNav();
         Open(note);
     }
@@ -123,7 +123,7 @@ public sealed partial class MainWindow
     /// <summary>Windows reports typing a moment late, so this takes in the last of it before the note is saved or left.</summary>
     private void CatchUp()
     {
-        if (_loading || _note is not { IsTrashed: false } note || !Store.Notes.Contains(note)) return;
+        if (_loading || _note is not { IsTrashed: false } note || !Store.Has(note)) return;
         if (note.IsChecklist) TakeInItems(); else Editor.CatchUp();
         OnTitleChanged(TitleBox, null!);
     }
@@ -142,7 +142,7 @@ public sealed partial class MainWindow
     private void Shut()
     {
         _saveTimer.Stop();
-        if (_note != null && Store.Notes.Contains(_note) && !Leave()) return;
+        if (_note != null && Store.Has(_note) && !Leave()) return;
         (_note, _opened) = (null, null);
         CloseFind(stay: false); HideLinks();
         if (_settings.NoteBeside || !Motion.On) Clear(); else _ = ClearLater();
@@ -171,6 +171,7 @@ public sealed partial class MainWindow
 
     internal void SaveNow()
     {
+        foreach (var s in _smalls.ToList()) s.Save();
         CatchUp();
         _saveTimer.Stop();
         if (_note is not { Dirty: true } note) { if (_note != null) ShowStatus(_note); return; } // Something else may have saved it.
@@ -188,7 +189,12 @@ public sealed partial class MainWindow
             if (b is AppBarButton a) a.Label = name; else if (b is AppBarToggleButton t) t.Label = name;
             ToolTipService.SetToolTip((DependencyObject)b, name);
         }
-        foreach (var e in (UIElement[])[PinButton, RemindButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton, TemplateButton]) Show(e, !n.IsTrashed);
+        foreach (var e in (UIElement[])[PinButton, RemindButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton, TemplateButton, SketchButton, ShareButton, FloatButton, LockButton]) Show(e, !n.IsTrashed);
+        // These would make copies that aren't locked, or show it elsewhere.
+        var locked = Store.IsLocked(n);
+        if (locked) foreach (var e in (UIElement[])[PinButton, ArchiveButton, DuplicateButton, HistoryButton, TemplateButton, ShareButton, FloatButton]) Show(e, false);
+        LockButton.Label = locked ? "Remove lock" : "Lock";
+        LockIcon.Glyph = locked ? "\uE785" : "\uE72E";
         Show(RestoreButton, n.IsTrashed);
         Show(FindButton, !n.IsChecklist);
         foreach (var e in (UIElement[])[SortItemsButton, UntickButton, ClearButton, ListSeparator]) Show(e, n.IsChecklist && !n.IsTrashed);
@@ -196,7 +202,7 @@ public sealed partial class MainWindow
         PinButton.IsChecked = n.IsPinned;
         Name(PinButton, n.IsPinned ? "Unpin" : "Pin");
         Name(ArchiveButton, n.IsArchived ? "Unarchive" : "Archive");
-        Name(DeleteButton, n.IsTrashed ? "Delete forever" : "Move to trash");
+        Name(DeleteButton, n.IsTrashed || locked ? "Delete forever" : "Move to trash");
         var labels = n.LabelIds.Select(Store.LabelById).OfType<Label>().Select(l => LabelChip.Of(l, Dark)).ToList();
         if (NoteLabels.ItemsSource is not List<LabelChip> was || !was.SequenceEqual(labels)) NoteLabels.ItemsSource = labels;
         ShowReminder(n);
@@ -205,6 +211,7 @@ public sealed partial class MainWindow
         ShowProgress();
         ShowStatus(n);
         ShowBackLinks(n);
+        ShowPreviews(n);
         Tint(blend);
     }
 
@@ -246,7 +253,7 @@ public sealed partial class MainWindow
     private async void OnDelete(object sender, RoutedEventArgs e)
     {
         if (_note is not { } note) return;
-        if (note.IsTrashed) await DeleteForever(note); else Trash(note);
+        if (note.IsTrashed || Store.IsLocked(note)) await DeleteForever(note); else Trash(note);
     }
 
     // ---- Colour and labels -------------------------------------------------------------------

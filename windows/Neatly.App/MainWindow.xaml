@@ -248,6 +248,9 @@
                 <NavigationViewItem x:Name="SyncItem" Content="Sync">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE895;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="HelpItem" Content="Help">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE897;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 
             <Grid x:Name="Body">
@@ -341,6 +344,18 @@
                         <TextBlock x:Name="TrashText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Button Grid.Column="1" Content="Empty trash" Click="OnEmptyTrash" VerticalAlignment="Center" />
                     </Grid>
+                    <Grid x:Name="LockedBanner" Grid.Row="2" Padding="12,0,8,10" ColumnSpacing="8" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="These lock again a few minutes after you leave." Style="{StaticResource SmallText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Click="OnNewCode" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Center" ToolTipService.ToolTip="New recovery code" AutomationProperties.Name="New recovery code">
+                            <FontIcon Glyph="&#xE8D7;" FontSize="16" />
+                        </Button>
+                        <Button Grid.Column="2" Content="Lock now" Click="OnLockNow" VerticalAlignment="Center" />
+                    </Grid>
                     <!-- What a search is narrowed to. -->
                     <Grid x:Name="FilterBanner" Grid.Row="2" Padding="4,2,12,10" ColumnSpacing="8" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
@@ -366,6 +381,7 @@
                         <FontIcon x:Name="ListEmptyIcon" FontSize="32" Margin="0,0,0,8" Foreground="{ThemeResource TealBrush}" AutomationProperties.AccessibilityView="Raw" />
                         <TextBlock x:Name="ListEmptyTitle" Style="{StaticResource TitleText}" HorizontalTextAlignment="Center" />
                         <TextBlock x:Name="ListEmptyText" Style="{StaticResource QuietText}" HorizontalTextAlignment="Center" />
+                        <Button x:Name="ListEmptyButton" Visibility="Collapsed" Style="{StaticResource AccentButtonStyle}" Padding="18,8" Margin="0,12,0,0" HorizontalAlignment="Center" Click="OnOpenLocked" />
                     </StackPanel>
                 </Grid>
 
@@ -471,6 +487,18 @@
                                 <AppBarButton x:Name="FindButton" Label="Find and replace" KeyboardAcceleratorTextOverride="Ctrl+H" Click="OnFind">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE721;" /></AppBarButton.Icon>
                                 </AppBarButton>
+                                <AppBarButton x:Name="SketchButton" Label="Draw a sketch" Click="OnSketch">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xED63;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="ShareButton" Label="Share as a picture" Click="OnSharePicture">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE72D;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="FloatButton" Label="Keep on top" Click="OnFloat">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE8A7;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="LockButton" Label="Lock" Click="OnLockNote">
+                                    <AppBarButton.Icon><FontIcon x:Name="LockIcon" Glyph="&#xE72E;" /></AppBarButton.Icon>
+                                </AppBarButton>
                                 <AppBarButton x:Name="DuplicateButton" Label="Duplicate" Click="OnDuplicate">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE8C8;" /></AppBarButton.Icon>
                                 </AppBarButton>
@@ -529,6 +557,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <ScrollViewer x:Name="PhotoScroll" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
@@ -590,7 +619,16 @@
                             </Grid>
                         </Border>
                         <local:NoteEditor x:Name="Editor" Grid.Row="4" />
-                        <StackPanel x:Name="BackLinks" Grid.Row="5" Spacing="6" Padding="0,6,0,12" Visibility="Collapsed">
+                        <StackPanel x:Name="Previews" Grid.Row="5" Padding="0,2,0,8" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <TextBlock x:Name="PreviewsHeading" Style="{StaticResource SmallText}" VerticalAlignment="Center" />
+                                <HyperlinkButton x:Name="PreviewsSwitch" FontSize="12" Padding="8,4" Click="OnPreviewsSwitch" />
+                            </StackPanel>
+                            <ScrollViewer x:Name="PreviewScroll" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="PreviewRow" Orientation="Horizontal" Spacing="8" Padding="0,2,0,4" />
+                            </ScrollViewer>
+                        </StackPanel>
+                        <StackPanel x:Name="BackLinks" Grid.Row="6" Spacing="6" Padding="0,6,0,12" Visibility="Collapsed">
                             <TextBlock Text="Linked from" Style="{StaticResource SmallText}" />
                             <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                                 <StackPanel x:Name="BackLinkRow" Orientation="Horizontal" Spacing="6" />
@@ -612,6 +650,7 @@
             </Grid>
 
                 <local:SyncPage x:Name="Sync" Grid.Row="1" Margin="8,4,12,12" Visibility="Collapsed" />
+                <local:HelpPage x:Name="Guide" Grid.Row="1" Margin="8,4,12,12" Visibility="Collapsed" />
                 <local:SettingsPage x:Name="Options" Grid.Row="1" Margin="8,4,12,12" Visibility="Collapsed" />
                 <InfoBar x:Name="Toast" Grid.Row="1" IsOpen="False" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="16,16,16,96" MaxWidth="480"
                          Background="{ThemeResource DeskSolidBrush}" />
@@ -628,6 +667,9 @@
                 <FontIcon Glyph="&#xE711;" FontSize="16" />
             </Button>
         </Grid>
+
+        <!-- The sketch pad, over everything else too. -->
+        <Grid x:Name="PadHost" Grid.Row="1" Background="{ThemeResource DeskSolidBrush}" Visibility="Collapsed" />
 
         <!-- Shown instead of everything else when the notes can't be opened. -->
         <StackPanel x:Name="Problem" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="440" Visibility="Collapsed">

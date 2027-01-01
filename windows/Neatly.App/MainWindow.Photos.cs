@@ -226,7 +226,7 @@ public sealed partial class MainWindow
         if (_note is { IsTrashed: false } note) await AddPhotos(note, [async () => await picture.OpenReadAsync()]);
     }
 
-    internal async Task AddPhotos(Note note, List<Func<Task<IRandomAccessStream>>> pictures)
+    internal async Task AddPhotos(Note note, List<Func<Task<IRandomAccessStream>>> pictures, bool sketch = false)
     {
         List<string> names = [];
         foreach (var open in pictures)
@@ -235,12 +235,12 @@ public sealed partial class MainWindow
             {
                 using var stream = await open();
                 var image = await Shrink(stream);
-                names.Add(await Task.Run(() => Store.Photos.Add(image)));
+                names.Add(await Task.Run(() => Store.AddPhoto(note, image, sketch)));
             }
             catch (Exception e) when (e is COMException or InvalidDataException or ArgumentException || IsStorageError(e)) { /* Counted below. */ }
         }
         // It may have been deleted while they were being read.
-        if (names.Count > 0 && Store.Notes.Contains(note) && !note.IsTrashed && Act(note, () => Store.AddPhotos(note, names))) BuildPhotos();
+        if (names.Count > 0 && Store.Has(note) && !note.IsTrashed && Act(note, () => Store.AddPhotos(note, names))) BuildPhotos();
         if (names.Count < pictures.Count) Say(pictures.Count == 1 ? "That photo couldn't be added" : $"{pictures.Count - names.Count} of the photos couldn't be added");
     }
 
@@ -249,7 +249,7 @@ public sealed partial class MainWindow
         var index = note.Photos.ToList().IndexOf(name);
         if (index < 0 || !Act(note, () => Store.RemovePhoto(note, name))) return;
         BuildPhotos();
-        Say("Photo removed", () => { if (Store.Notes.Contains(note) && Act(note, () => Store.PutBackPhoto(note, name, index))) BuildPhotos(); });
+        Say("Photo removed", () => { if (Store.Has(note) && Act(note, () => Store.PutBackPhoto(note, name, index))) BuildPhotos(); });
     }
 
     private async Task SavePhoto(string name)
@@ -267,10 +267,10 @@ public sealed partial class MainWindow
     /// The same as Android's ImageStore.compress: at most 2,048 pixels a side, as a JPEG, or a PNG if some
     /// of it is see-through. Saving it afresh leaves out where it was taken and other hidden details.
     /// </summary>
-    internal static async Task<byte[]> Shrink(IRandomAccessStream source)
+    internal static async Task<byte[]> Shrink(IRandomAccessStream source, int most = 2048)
     {
         var decoder = await BitmapDecoder.CreateAsync(source);
-        var scale = Math.Min(1.0, 2048.0 / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
+        var scale = Math.Min(1.0, (double)most / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
         var transform = new BitmapTransform { ScaledWidth = Math.Max(1, (uint)(decoder.PixelWidth * scale)), ScaledHeight = Math.Max(1, (uint)(decoder.PixelHeight * scale)), InterpolationMode = BitmapInterpolationMode.Fant };
         var pixels = (await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, transform, ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb)).DetachPixelData();
         var turned = decoder.OrientedPixelWidth != decoder.PixelWidth;

@@ -37,6 +37,7 @@ public partial class App : Application
             _window.DispatcherQueue.TryEnqueue(() => { if (link is null or { Action: Link.Open }) _window.ComeForward(); if (link != null) _window.Follow(link); });
         };
         _window.Activate();
+        _window.UseQuickKey();
         if (cli.Length > 0 && Link.In(cli[0]) is { } asked) _window.Follow(asked);
         else if (cli.Length > 0 && File.Exists(cli[0])) await _window.RestoreBackup(cli[0]);
     }

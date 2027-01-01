@@ -26,6 +26,7 @@ public sealed partial class MainWindow
     /// <summary>A click with Ctrl or Shift held adds to what's selected, which starts as the open note.</summary>
     internal void PickWith(Note note, bool range)
     {
+        if (_section == Section.Locked && !Searching) { Open(note); return; } // What can be done to several notes isn't for locked ones.
         if (!Picking && !Settle(note)) return;
         if (!Picking && _settings.NoteBeside && _note != null && _shown.Any(r => r.Note == _note)) { _picks.Add(_note); _anchor = _note; }
         if (range && _anchor != null) PickTo(note);
@@ -35,7 +36,7 @@ public sealed partial class MainWindow
 
     internal void StartPicking(Note note)
     {
-        if (Picking || !Settle(note)) return;
+        if (Picking || Store.IsLocked(note) || !Settle(note)) return;
         _picks.Add(note); _anchor = note;
         ShowPicks();
     }
@@ -61,6 +62,7 @@ public sealed partial class MainWindow
 
     internal void PickAll()
     {
+        if (_section == Section.Locked && !Searching) return;
         if (!Picking) Settle(null);
         foreach (var row in _shown) _picks.Add(row.Note);
         if (Picking) ShowPicks();
@@ -219,7 +221,7 @@ public sealed partial class MainWindow
     {
         if (!Try(() => Store.PutBack(places))) return;
         Refresh();
-        if (open != null && _settings.NoteBeside && Store.Notes.Contains(open) && Belongs(open)) Open(open);
+        if (open != null && _settings.NoteBeside && Store.Has(open) && Belongs(open)) Open(open);
     }
 
     private void OnPickAll(object sender, RoutedEventArgs e) => PickAll();
@@ -232,6 +234,7 @@ public sealed partial class MainWindow
         add(AllPinned ? "Unpin" : "Pin", AllPinned ? "\uE77A" : "\uE718", PinPicks);
         add(AllArchived ? "Unarchive" : "Archive", "\uE7B8", ArchivePicks);
         add("Duplicate", "\uE8C8", DuplicatePicks);
+        add("Lock", "\uE72E", () => _ = LockNotes(Picks));
         if (_picks.Count > 1) add("Merge into one note", "\uEA3C", MergePicks);
         line();
         add("Move to trash", "\uE74D", TrashPicks);

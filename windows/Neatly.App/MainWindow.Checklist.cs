@@ -202,7 +202,7 @@ public sealed partial class MainWindow
         if (before.SameTextAs(NoteStore.Snapshot(note))) return;
         Say(said, undo: () =>
         {
-            if (!Store.Notes.Contains(note) || note.IsTrashed) return;
+            if (!Store.Has(note) || note.IsTrashed) return;
             if (note == _note) { Edit(note, () => note.RestoreItems(before)); return; }
             note.RestoreItems(before);
             if (Try(() => Store.Save(note))) Refresh();
@@ -272,7 +272,7 @@ public sealed partial class MainWindow
         return row;
     }
 
-    private static bool IsHeld(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+    internal static bool IsHeld(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
     /// <summary>A key pressed in an item. True if it did something here.</summary>
     internal bool Press(Note note, ItemRow row, VirtualKey key, bool alt, bool shift, bool ctrl)

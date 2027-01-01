@@ -68,11 +68,13 @@ public sealed partial class MainWindow
     {
         if (s.Label != null && Store.LabelById(s.Label) == null) return null;
         if (s.Note is not { } n) return s;
-        if (!Store.Notes.Contains(n)) return _settings.NoteBeside ? s with { Note = null } : null;
+        if (!Store.Has(n)) return _settings.NoteBeside ? s with { Note = null } : null;
         if (n.IsTrashed && s.Section != Section.Trash && s.Scope != SearchScope.Trash) return _settings.NoteBeside ? s with { Note = null } : null;
-        if (s.Searching || s.Section switch { Section.Archive => n.IsArchived, Section.Trash => n.IsTrashed, Section.Notes => !n.IsArchived, Section.Reminders => n.ReminderAt != null, _ => n.LabelIds.Contains(s.Label!) }) return s;
-        return new(null, n.IsArchived ? Section.Archive : Section.Notes, null, n, "", null, null, default, false);
+        if (Store.IsLocked(n) == (s.Section == Section.Locked) && (s.Searching || s.Section switch { Section.Locked => true, Section.Archive => n.IsArchived, Section.Trash => n.IsTrashed, Section.Notes => !n.IsArchived, Section.Reminders => n.ReminderAt != null, _ => n.LabelIds.Contains(s.Label!) })) return s;
+        return new(null, Home(n), null, n, "", null, null, default, false);
     }
+
+    private Section Home(Note n) => Store.IsLocked(n) ? Section.Locked : n.IsTrashed ? Section.Trash : n.IsArchived ? Section.Archive : Section.Notes;
 
     /// <summary>The next place this way that's still there and isn't where you already are. -1 if there's none.</summary>
     private int Nearest(int way)

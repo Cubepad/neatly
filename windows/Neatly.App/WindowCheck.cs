@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Neatly.Core;
 using Windows.System;
 
@@ -15,6 +16,8 @@ namespace NeatlyApp;
 /// </summary>
 internal static class WindowCheck
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint SendMessageW(nint window, uint message, nint w, nint l);
+
     public static async Task Run(Action<MainWindow> opened, string file, string report, string part = "")
     {
         // Written line by line, so a hang shows where it happened.
@@ -61,8 +64,166 @@ internal static class WindowCheck
             if (Wants("reminders")) await Reminders();
             if (Wants("finding")) await FindingThings();
             if (Wants("moving")) await Moving();
+            if (Wants("more")) await More();
+            if (Wants("small")) await SmallWindows();
+            if (Wants("locked")) await Locked();
             if (Wants("large")) await Large();
             window.RequestClose(); first.RequestClose(); // The app ends with its last window, so that one stays until now.
+
+            async Task More()
+            {
+                if (window != first) window.RequestClose(); window = Start(); e = window.TextEditor; await Task.Delay(300);
+                var store = window.Notes!; var choices = window.Choices;
+                async Task Until(Func<bool> done) { for (var i = 0; i < 80 && !done(); i++) await Task.Delay(50); }
+
+                // Your own themes.
+                var mine = new ColourTheme("my-a", "Plum", 330, 0.15); window.ShowSettings(true); await Settle();
+                window.SettingsPane.KeepTheme(mine); await Settle();
+                Check("a theme of your own is kept and used", (mine, 1), (choices.Colours, choices.MyThemes.Count));
+                window.SettingsPane.KeepTheme(mine with { Name = "Plum 2", Hue = 340 }); Check("and can be changed", ("Plum 2", 340.0, 1), (choices.Colours.Name, choices.Colours.Hue, choices.MyThemes.Count));
+                window.SettingsPane.DropTheme(choices.Colours); Check("deleting it goes back to the first", (Themes.All[0], 0), (choices.Colours, choices.MyThemes.Count));
+                window.UndoLast(); Check("and can be undone", ("Plum 2", 1), (choices.Colours.Name, choices.MyThemes.Count));
+                window.SettingsPane.DropTheme(choices.Colours);
+                var form = new ThemeForm(null); form.Set(140, 18); Check("a new theme is named after its colour", ("Fern Pop", 140.0, 0.18), (form.Theme.Name, form.Theme.Hue, form.Theme.Chroma)); form.Set(359, 3); Check("as on Android", "Ruby Mist", form.Theme.Name);
+
+                // Backups that make themselves.
+                var to = Directory.CreateTempSubdirectory("neatly-check-backups-").FullName;
+                choices.BackupTo = to; choices.SetBackupPassword("correct horse"); choices.BackupEvery = 1;
+                Check("an empty backup isn't made", (false, 0), (await window.BackUpNow(asked: false), Directory.GetFiles(to).Length));
+                var keep = store.Create(); keep.Title = "Keep me"; store.Save(keep); Check("a backup is made", (true, 1, true), (await window.BackUpNow(asked: false), Directory.GetFiles(to).Length, choices.BackedUpAt > DateTimeOffset.Now.AddMinutes(-1)));
+                var saved = File.ReadAllBytes(Directory.GetFiles(to)[0]); Check("and it's locked with the password", ("Keep me", true), (Backup.Load(saved, "correct horse").Notes[0].Title, BackupCrypto.IsEncrypted(saved)));
+                Check("the password isn't written down plainly", false, Directory.GetFiles(window.Notes!.Folder).Any(f => f.EndsWith(".json") && File.ReadAllText(f).Contains("correct horse")));
+                Directory.Delete(to, true); Check("a folder that has gone is said", (false, "its folder isn't there"), (await window.BackUpNow(asked: false), choices.BackupProblem)); choices.BackupEvery = 0;
+
+                // Help.
+                window.GoHome(); await Settle(); window.ShowHelp(); await Settle(); Check("Help is a page", true, window.HelpShown); window.Back(); await Settle(); await Settle(); Check("and back leaves it", false, window.HelpShown);
+
+                // Link previews.
+                var web = new Pictures.PretendWeb(await SyncCheck.Picture(300, 200, false)); window.PreviewWeb = web;
+                var links = store.Create(); links.Content = "https://example.com/cabins and https://gone.example.net/x"; store.Save(links); window.Open(links);
+                await Until(() => window.PreviewTexts.Contains("Lakeside")); Check("a link shows its page", true, window.PreviewTexts.Contains("Lakeside cabins for two to six people"));
+                Check("and one that can't be read shows its address", true, window.PreviewTexts.Contains("gone.example.net/x")); var asked = web.Asked;
+                window.GoHome(); window.Open(links); await Task.Delay(300); Check("a page isn't read twice", asked, web.Asked);
+                window.TogglePreviews(); await Settle(); Check("previews can be hidden for a note", (false, false, "Show previews"), (links.ShowLinkPreviews, window.PreviewsOpen, window.PreviewsAsk)); window.TogglePreviews();
+                choices.LinkPreviews = false; window.PreviewsChanged(); await Settle(); var other = store.Create(); other.Content = "https://example.com/another"; store.Save(other); window.Open(other); await Task.Delay(300);
+                Check("turned off, nothing is read", (asked, ""), (web.Asked, window.PreviewTexts)); choices.LinkPreviews = true;
+
+                // Sketches.
+                window.Open(other); window.Sketch(); await Settle(); var pad = window.Pad!; await Pictures.Doodle(pad); Check("lines are drawn", 5, pad.Count);
+                pad.Undo(); pad.Undo(); Check("and undone", 3, pad.Count); pad.Redo(); Check("and redone", 4, pad.Count);
+                pad.Draw([new(300, 300), new(310, 300)], erase: true); Check("the eraser takes a whole line", 3, pad.Count); pad.Undo(); Check("which undo brings back", 4, pad.Count);
+                await pad.Finish(); await Until(() => other.Photos.Count > 0); var drawing = store.Photos.Read(other.Photos[0]); var size = PhotoStore.SizeOf(drawing) ?? default;
+                Check("it's added to the note", (1, true, true, true), (other.Photos.Count, other.Photos[0].StartsWith("sk-"), window.Pad == null, drawing != null)); var across = (double)size.Width / size.Height; Check("with no more paper than it needs", true, across is > 1.3 and < 1.8);
+                window.Sketch(); await Settle(); window.Pad!.Key(Windows.System.VirtualKey.Escape, false, false); await Settle(); Check("Esc closes an empty one", (true, 1), (window.Pad == null, other.Photos.Count));
+
+                // Sharing as a picture.
+                var long_ = store.Create(); long_.Content = new string('a', 1201); store.Save(long_); Check("only what fits is shared as a picture", (true, false), (ShareCard.Fits(other), ShareCard.Fits(long_)));
+                var (content, take) = await window.ShareForm(other); var host = (Microsoft.UI.Xaml.Controls.Panel)window.Content; host.Children.Add(content); await Settle(); var png = await take(); host.Children.Remove(content);
+                Check("the picture is sharp", (true, true), (Math.Abs((PhotoStore.SizeOf(png)?.Width ?? 0) - ShareCard.Width * 3) <= 3, PhotoStore.SizeOf(png)?.Height > 400));
+            }
+
+            async Task Locked()
+            {
+                if (window != first) window.RequestClose(); window = Start(); e = window.TextEditor; await Task.Delay(300);
+                var store = window.Notes!; byte[] secret = [1, 2, 3]; var (asks, afresh, answer) = (0, false, HelloAnswer.Yes);
+                Hello.Pretend = f => { asks++; afresh = f; return (answer, answer == HelloAnswer.Yes ? secret : null); };
+                async Task Dialog(ContentDialogButton press, Action<FrameworkElement>? first = null)
+                {
+                    for (var i = 0; i < 60; i++)
+                    {
+                        await Task.Delay(50);
+                        if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(window.Content.XamlRoot).Select(p => Inside<ContentDialog>(p.Child)).OfType<ContentDialog>().FirstOrDefault() is not { } d) continue;
+                        await Task.Delay(250); first?.Invoke((FrameworkElement)d.Content);
+                        var name = press switch { ContentDialogButton.Primary => "PrimaryButton", ContentDialogButton.Secondary => "SecondaryButton", _ => "CloseButton" };
+                        var b = Named(d, name)!; ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(b)).Invoke(); await Task.Delay(400); return;
+                    }
+                    Check("a dialog was expected", true, false);
+                }
+                static T? Inside<T>(DependencyObject? o) where T : class
+                {
+                    if (o is T t) return t; if (o == null) return null;
+                    for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(o); i++) if (Inside<T>(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(o, i)) is { } f) return f;
+                    return null;
+                }
+                static Button? Named(DependencyObject o, string name)
+                {
+                    if (o is Button b && b.Name == name) return b;
+                    for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(o); i++) if (Named(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(o, i), name) is { } f) return f;
+                    return null;
+                }
+                string Listed() => string.Join(",", window.Rows.Select(r => r.Title));
+                Note Make(string title, string text) { var n = store.Create(); n.Title = title; n.Content = text; store.Save(n); return n; }
+                var diary = Make("Diary", "Dear https://example.com/x"); var plain = Make("Plain", "see [[Diary]]"); store.SetPinned(diary, true);
+                window.BuildNav(); window.GoHome(); await Settle();
+
+                // The first time there's a code to keep, but nothing happens if you back out of Windows Hello.
+                window.GoToLocked(); await Settle(); Check("with nothing locked there's a way to set it up", (true, 0), (window.LockPageShown, asks)); window.GoHome(); window.Open(diary); await Settle();
+                answer = HelloAnswer.No; await window.LockNotes([diary]); Check("cancelling leaves the note alone", (1, true, true, false), (asks, store.Notes.Contains(diary), window.OpenNote == diary, store.HasVault));
+                answer = HelloAnswer.Yes; var code = ""; var locking = window.LockNotes([diary]); await Dialog(ContentDialogButton.Primary, c => code = ((TextBlock)((Grid)((StackPanel)c).Children[1]).Children[0]).Text); await locking; await Settle();
+                Check("locking takes it out of the notes", ("Plain", 1, true, 29), (Listed(), store.LockedCount, afresh, code.Length)); Check("and says where it is", "Note locked. Find it under Locked.", window.Said);
+                window.SearchBox.Text = "Dear"; await Task.Delay(500); Check("searching doesn't find it", "", Listed()); window.SearchBox.Text = ""; await Settle();
+                window.UndoLast(); await Settle(); Check("Show goes there", ("Locked", "Diary", false), (window.Heading, Listed(), window.LockPageShown)); window.Open(diary); await Settle();
+                Check("it can be read, out of sight of screenshots", ("Dear https://example.com/x", true), (e.Text, window.IsHiddenFromScreenshots)); Check("with no look at what it links to", "", window.PreviewTexts);
+                Check("it can't be copied or shown elsewhere", "Pin,Archive,Duplicate,History,Template,Share,Float", string.Join(",", window.MissingActions()));
+                e.FocusText(); await At(4, 4); await Type(" old"); window.KeepOnTop(diary); Check("nor kept on top", 0, window.Smalls.Count);
+                window.PickWith(diary, false); Check("nor selected", false, window.Picking);
+
+                // Shutting them.
+                SendMessageW(WinRT.Interop.WindowNative.GetWindowHandle(window), PcLock.SessionChange, PcLock.Locked, 0); await Settle(); await Settle();
+                Check("locking the PC locks them, with what was typed saved", (false, "", true, false), (store.IsVaultOpen, Listed(), window.LockPageShown, window.IsHiddenFromScreenshots)); Check("the page doesn't keep the text", ("", "", true), (e.Text, window.NoteTitle.Text, window.OpenNote == null));
+                window.Back(); await Settle(); await Settle(); Check("going back doesn't show it", false, window.OpenNote == diary);
+                window.New(false); await Settle(); Check("a new note goes to the others", true, store.Notes.Contains(window.OpenNote!)); window.NoteTitle.Text = "New"; await Settle(); window.SaveNow();
+                window.GoToLocked(); await window.OpenLocked(); await Settle(); Check("Windows Hello opens them", ("Diary", "Dear old https://example.com/x"), (Listed(), diary.Content));
+                window.LockAfter = TimeSpan.FromHours(1); window.LookAtLock(); Check("they stay open while you're there", true, store.IsVaultOpen); window.GoHome(); await Settle(); window.LockAfter = TimeSpan.Zero; window.LookAtLock(); Check("and lock a while after you've left", false, store.IsVaultOpen); window.LockAfter = TimeSpan.FromMinutes(5);
+                window.GoToLocked(); await window.OpenLocked(); window.New(true); await Settle(); var list = window.OpenNote!; Check("a note made here is locked", (true, true, "Locked"), (store.IsLocked(list), list.IsChecklist, window.Heading)); window.NoteTitle.Text = "Gifts"; await Settle(); await window.AddPhotos(list, [async () => { Windows.Storage.Streams.IRandomAccessStream s = new Windows.Storage.Streams.InMemoryRandomAccessStream(); await s.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(await SyncCheck.Picture(60, 40, false))); s.Seek(0); return s; }]);
+                Check("so is its photo", (1, true, 0), (list.Photos.Count, store.Photos.Has(list.Photos[0]), store.Photos.Names().Count));
+
+                // Losing Windows Hello's key.
+                window.RequestClose(); window = Start(folders[^1]); e = window.TextEditor; store = window.Notes!; await Task.Delay(300); window.GoToLocked(); await Settle(); Check("closed and opened again, they're locked", (true, 2, ""), (window.LockPageShown, store.LockedCount, Listed()));
+                answer = HelloAnswer.Gone; secret = [9]; var opening = window.OpenLocked(); await Dialog(ContentDialogButton.Primary, c => ((TextBox)((StackPanel)c).Children[1]).Text = "nope"); answer = HelloAnswer.Yes; await Dialog(ContentDialogButton.Primary, c => ((TextBox)((StackPanel)c).Children[1]).Text = code.ToLower());
+                Check("the code opens them when Hello can't", (true, "Gifts,Diary"), (await opening, Listed())); window.ShutLocked(); Check("and Hello does from then on", true, await window.OpenLocked());
+
+                // A reminder gives nothing away.
+                diary = store.LockedNotes.First(n => n.Title == "Diary"); var shown = new List<(string, string)>(); Reminding.Shown = (t, x) => shown.Add((t, x)); store.SetReminder(diary, NoteStore.Now + 50); store.ExpectReminders(); await Task.Delay(200); window.CheckReminders();
+                Check("a reminder doesn't say what's in it", ("Reminder", "Open Neatly to see the note."), shown.Single()); store.SetReminder(diary, null);
+
+                window.RemoveLock(diary); await Settle(); Check("removing the lock", ("Gifts", "Lock removed", true), (Listed(), window.Said, store.Notes.Contains(diary))); window.UndoLast(); await Settle(); Check("and it's back with the others", (true, "Diary"), (window.OpenNote == diary, window.NoteTitle.Text));
+                window.GoToLocked(); await Settle(); window.Remove(store.LockedNotes.Single()); await Settle(); Check("a locked note can be deleted", (0, ""), (store.LockedCount, Listed()));
+                Hello.Pretend = null;
+            }
+
+            async Task SmallWindows()
+            {
+                if (window != first) window.RequestClose(); window = Start(); e = window.TextEditor; await Task.Delay(300);
+                var store = window.Notes!; async Task Long() { await Task.Delay(900); }
+                Note Make(string title, string text) { var n = store.Create(); n.Title = title; n.Content = text; store.Save(n); return n; }
+                Note a = Make("A", "one"), b = Make("B", "two [[A]]"); var list = store.Create(true); list.Title = "L"; list.Items[0].Text = "x1"; list.InsertItem(1).Text = "y1"; store.Save(list);
+                window.BuildNav(); window.GoHome(); await Settle();
+
+                window.Open(a); await Settle(); window.KeepOnTop(a); await Long();
+                var small = window.Smalls[0]; Check("a note gets its own window, on top", ("A|one", true, false), (small.Seen, small.IsOnTop, window.OpenNote == a));
+                small.Text.FocusText(); await Settle(); small.Text.Box.Document.Selection.SetRange(3, 3); small.Text.Box.Document.Selection.TypeText(" and more"); await Long();
+                Check("typing there is saved", ("one and more", false), (a.Content, a.Dirty)); small.TitleText.Text = "A2"; await Long(); Check("so is the title", ("A2", "A2"), (a.Title, small.Title));
+                window.KeepOnTop(a); Check("asking again doesn't make another", 1, window.Smalls.Count);
+                a.Content = "from the phone"; store.Save(a); window.SaveNow(); window.GoHome(); await Settle(); Check("a change from elsewhere shows", "A2|from the phone", small.Seen);
+                window.Open(a); await Settle(); Check("opening it in the main window closes the small one", (0, true, "from the phone"), (window.Smalls.Count, window.OpenNote == a, e.Text));
+                Check("what it said before is in its history", true, store.Versions(a).Any(v => v.Content == "one"));
+
+                window.KeepOnTop(list); await Long(); small = window.Smalls[0]; Check("a checklist can be on top too", "L|x1,y1", small.Seen);
+                small.TickAt(0).IsChecked = true; var peer = new Microsoft.UI.Xaml.Automation.Peers.CheckBoxAutomationPeer(small.TickAt(1)); ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)peer).Toggle(); await Long();
+                Check("ticking there is saved", "x1,y1:True", string.Join(",", list.Items.Select(i => i.Text)) + ":" + list.Items[1].Checked);
+                window.Trash(list); await Long(); Check("a note that's deleted closes its window", 0, window.Smalls.Count);
+
+                // The shortcut, as Windows sends it.
+                window.UseQuickKey(); _ = SendMessageW(WinRT.Interop.WindowNative.GetWindowHandle(window), QuickKey.HotKey, 1, 0); await Long(); var before = store.Notes.Count;
+                Check("the shortcut opens a quick note", (1, "|"), (window.Smalls.Count, window.Smalls[0].Seen)); Check("that isn't in the list yet", false, window.Rows.Any(r => r.Note.IsBlank));
+                window.QuickNote(); Check("an empty one is used again", 1, window.Smalls.Count); small = window.Smalls[0]; small.Shut(); await Settle(); Check("and leaves nothing behind", (0, before - 1), (window.Smalls.Count, store.Notes.Count));
+                window.QuickNote(); await Long(); small = window.Smalls[0]; small.Text.FocusText(); await Settle(); small.Text.Box.Document.Selection.TypeText("call Sam"); small.Shut(); await Settle(); Check("a written one is kept", true, store.Notes.Any(n => n.Content == "call Sam"));
+
+                window.KeepOnTop(a); window.KeepOnTop(b); await Long(); Check("there can be several", 2, window.Smalls.Count);
+                window.Smalls[1].TitleText.Text = "B at the end"; window.RequestClose(); window = Start(folders[^1]); e = window.TextEditor; await Task.Delay(300); Check("closing Neatly saves and closes them", (0, true), (window.Smalls.Count, window.Notes!.Notes.Any(n => n.Title == "B at the end")));
+                window.Notes!.SetColor(window.Notes.Notes.First(n => n.Title == "A2"), "mint");
+            }
 
             async Task Moving()
             {

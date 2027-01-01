@@ -61,7 +61,7 @@ internal sealed class SyncRunner
         (_place, _syncer) = (place, syncer);
         if (syncer == null) return;
         place.StopWith(_closing.Token);
-        syncer.IsHeld = n => n == _window.OpenNote && n.Dirty;
+        syncer.IsHeld = n => n.Dirty && (n == _window.OpenNote || _window.Smalls.Any(s => s.Note == n));
         Watch();
         _often.Interval = UsesGoogle ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(5);
         _often.Start();

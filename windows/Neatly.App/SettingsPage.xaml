@@ -16,6 +16,10 @@
                             <!-- They're remade whenever the colours change, and shouldn't arrive again each time. -->
                             <GridView.ItemContainerTransitions><TransitionCollection /></GridView.ItemContainerTransitions>
                         </GridView>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+                            <Button Content="Make your own" Click="OnNewTheme" />
+                            <Button x:Name="EditTheme" Content="Edit this theme" Click="OnEditTheme" Visibility="Collapsed" />
+                        </StackPanel>
                         <StackPanel x:Name="Colours" />
                     </StackPanel>
                 </Border>
@@ -28,6 +32,9 @@
 
                 <TextBlock Text="Your notes" Style="{StaticResource HeadingText}" AutomationProperties.HeadingLevel="Level2" />
                 <Border Style="{StaticResource RowPanel}"><StackPanel x:Name="Notes" /></Border>
+
+                <TextBlock Text="Backups" Style="{StaticResource HeadingText}" AutomationProperties.HeadingLevel="Level2" />
+                <Border Style="{StaticResource RowPanel}"><StackPanel x:Name="Backups" /></Border>
 
                 <TextBlock x:Name="About" Style="{StaticResource QuietText}" Margin="0,28,0,0" />
             </StackPanel>

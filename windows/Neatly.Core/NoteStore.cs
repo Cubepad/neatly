@@ -50,12 +50,18 @@ public sealed partial class NoteStore : IDisposable
 
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public IReadOnlyCollection<Note> Notes => _notes.Values;
-    public Note? NoteById(string id) => _notes.GetValueOrDefault(id);
+    /// <summary>Any note, even one that's locked.</summary>
+    public Note? NoteById(string id) => Any(id);
     public IEnumerable<Label> Labels => _labels.Values.OrderBy(l => l.Name, StringComparer.CurrentCultureIgnoreCase);
     /// <summary>How many entries couldn't be read. They're left alone in the file.</summary>
     public int Unreadable { get; private set; }
 
-    private NoteStore(SqliteConnection db, byte[] key, string folder) => (_db, _key, Photos) = (db, key, new(Path.Combine(folder, "photos"), key));
+    /// <summary>Reads pages that notes link to. What it finds is sealed with the notes' key.</summary>
+    public LinkPreviews Previews(Func<byte[], Task<byte[]>> shrink, HttpMessageHandler? web = null) => new(Path.Combine(_folder, "previews"), _key, shrink, web);
+
+    private readonly string _folder;
+    public string Folder => _folder;
+    private NoteStore(SqliteConnection db, byte[] key, string folder) => (_db, _key, _folder, Photos) = (db, key, folder, new(Path.Combine(folder, "photos"), key));
 
     // ---- Opening -----------------------------------------------------------------------------
 
@@ -72,6 +78,7 @@ public sealed partial class NoteStore : IDisposable
             store.Run("PRAGMA locking_mode=EXCLUSIVE");
             store.Run("PRAGMA journal_mode=WAL");
             store.Run("PRAGMA synchronous=FULL");
+            store.Run("PRAGMA secure_delete=ON"); // What's deleted is written over.
             store.Prepare();
             store.Load();
             return store;
@@ -131,7 +138,8 @@ public sealed partial class NoteStore : IDisposable
 
     private void Load()
     {
-        using var all = Command("SELECT kind, id, data FROM items WHERE kind IN ('note', 'label', 'deleted', 'reminder', 'template')");
+        HasVault = VaultRecord() != null;
+        using var all = Command("SELECT kind, id, data FROM items WHERE kind IN ('note', 'label', 'deleted', 'reminder', 'template', 'locked')");
         using var r = all.ExecuteReader();
         while (r.Read())
         {
@@ -142,6 +150,7 @@ public sealed partial class NoteStore : IDisposable
             switch (kind)
             {
                 case NoteKind: _notes[id] = new(json); _stored.Add(id); break;
+                case LockedKind: _locked[id] = new(json); _stored.Add(id); break;
                 case LabelKind: _labels[id] = new(json); break;
                 case TemplateKind: _templates[id] = json; break;
                 case ReminderKind: _waiting[id] = new(Note.Long(json, "at"), Note.Long(json, "again")); break;
@@ -155,6 +164,7 @@ public sealed partial class NoteStore : IDisposable
         _transaction?.Dispose();
         _db.Dispose();
         CryptographicOperations.ZeroMemory(_key);
+        if (_vaultKey != null) { CryptographicOperations.ZeroMemory(_vaultKey); _vaultPhotos!.Wipe(); }
     }
 
     // ---- Notes -------------------------------------------------------------------------------
@@ -181,9 +191,9 @@ public sealed partial class NoteStore : IDisposable
     /// <summary>Writes a note if it has changed.</summary>
     public void Save(Note note)
     {
-        if (!note.Dirty || !_notes.ContainsKey(note.Id) || (note.IsBlank && !_stored.Contains(note.Id))) return;
+        if (!note.Dirty || Any(note.Id) == null || (note.IsBlank && !_stored.Contains(note.Id))) return;
         note.ChangedAt = Math.Max(Now, note.ChangedAt + 1);
-        Put(NoteKind, note.Id, note.Json);
+        if (IsLocked(note)) Put(LockedKind, note.Id, Shell(note)); else Put(NoteKind, note.Id, note.Json);
         note.Dirty = false;
         _saving.Add((note, _stored.Add(note.Id)));
         if (_transaction == null) _saving.Clear();
@@ -196,16 +206,17 @@ public sealed partial class NoteStore : IDisposable
     /// </summary>
     public bool Close(Note note, NoteVersion opened)
     {
-        if (!_notes.ContainsKey(note.Id)) return false;
+        if (note.IsSealed) return true; // It was saved when it was locked.
+        if (Any(note.Id) == null) return false;
         if (note.IsBlank)
         {
             if (_stored.Contains(note.Id)) DeleteForever([note]);
-            else _notes.Remove(note.Id);
+            else { _notes.Remove(note.Id); _locked.Remove(note.Id); }
             return false;
         }
         InTransaction(() =>
         {
-            if (_stored.Contains(note.Id) && !opened.SameTextAs(NoteVersion.Of(note))) AddVersion(note.Id, opened);
+            if (_stored.Contains(note.Id) && !IsLocked(note) && !opened.SameTextAs(NoteVersion.Of(note))) AddVersion(note.Id, opened);
             Save(note);
         });
         return true;
@@ -218,6 +229,7 @@ public sealed partial class NoteStore : IDisposable
     private void Change(IEnumerable<Note> notes, Action<Note> change) => InTransaction(() => { foreach (var n in notes.ToList()) { change(n); Save(n); } });
 
     public void SetPinned(Note note, bool pinned) => Change([note], n => { if (pinned && !n.IsPinned) n.PinOrder = Now; n.IsPinned = pinned; if (pinned) n.IsArchived = false; });
+    public void SetLinkPreviews(Note note, bool show) => Change([note], n => n.ShowLinkPreviews = show);
     public void SetColor(Note note, string color) => Change([note], n => n.Color = color);
     public void SetArchived(Note note, bool archived) => Change([note], n => { n.IsArchived = archived; if (archived) n.IsPinned = false; });
     public void Trash(Note note) => Change([note], n => { n.IsTrashed = true; n.TrashedAt = Now; n.IsPinned = false; });
@@ -260,12 +272,12 @@ public sealed partial class NoteStore : IDisposable
         {
             foreach (var n in gone)
             {
-                Run("DELETE FROM items WHERE kind='note' AND id=$id", ("$id", n.Id));
+                Run("DELETE FROM items WHERE kind IN ('note', 'locked') AND id=$id", ("$id", n.Id));
                 Run("DELETE FROM versions WHERE note=$id", ("$id", n.Id));
                 if (_stored.Contains(n.Id)) RecordDeleted(n.Id, NoteKind, n.ChangedAt);
             }
         });
-        foreach (var n in gone) { _notes.Remove(n.Id); _stored.Remove(n.Id); }
+        foreach (var n in gone) { _notes.Remove(n.Id); _locked.Remove(n.Id); _stored.Remove(n.Id); }
     }
 
     public void EmptyTrash() => DeleteForever(_notes.Values.Where(n => n.IsTrashed));
@@ -514,22 +526,25 @@ public sealed partial class NoteStore : IDisposable
         Run("INSERT OR REPLACE INTO items (kind, id, data) VALUES ($kind, $id, $data)", ("$kind", kind), ("$id", id), ("$data", Seal(json, $"{kind}/{id}")));
 
     /// <summary>iv (12) | ciphertext | tag (16). The entry's place is authenticated, so entries can't be swapped around.</summary>
-    private byte[] Seal(JsonObject json, string place)
+    private byte[] Seal(JsonObject json, string place) => SealWith(_key, Encoding.UTF8.GetBytes(json.ToJsonString()), place);
+
+    private static byte[] SealWith(byte[] key, byte[] plain, string place)
     {
-        var plain = Encoding.UTF8.GetBytes(json.ToJsonString());
         var data = new byte[IvLength + plain.Length + TagLength];
         RandomNumberGenerator.Fill(data.AsSpan(0, IvLength));
-        using var aes = new AesGcm(_key, TagLength);
+        using var aes = new AesGcm(key, TagLength);
         aes.Encrypt(data.AsSpan(0, IvLength), plain, data.AsSpan(IvLength, plain.Length), data.AsSpan(^TagLength..), Encoding.UTF8.GetBytes(place));
         return data;
     }
 
-    private JsonObject Unseal(byte[] data, string place)
+    private JsonObject Unseal(byte[] data, string place) => JsonNode.Parse(UnsealWith(_key, data, place)) as JsonObject ?? throw new CryptographicException("Not a note");
+
+    private static byte[] UnsealWith(byte[] key, byte[] data, string place)
     {
         if (data.Length < IvLength + TagLength) throw new CryptographicException("Too short");
         var plain = new byte[data.Length - IvLength - TagLength];
-        using var aes = new AesGcm(_key, TagLength);
+        using var aes = new AesGcm(key, TagLength);
         aes.Decrypt(data.AsSpan(0, IvLength), data.AsSpan(IvLength, plain.Length), data.AsSpan(^TagLength..), plain, Encoding.UTF8.GetBytes(place));
-        return JsonNode.Parse(plain) as JsonObject ?? throw new CryptographicException("Not a note");
+        return plain;
     }
 }

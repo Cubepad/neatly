@@ -20,7 +20,7 @@ public sealed partial class MainWindow
     internal SearchFilters Filters => _filters with { Scope = Scope, Type = Type };
 
     /// <summary>Whether a note can be in the list as it is now, whatever the words being looked for.</summary>
-    private bool Belongs(Note n) => Searching ? new SearchFilters { Scope = Scope }.Allow(n) : InSection(n);
+    private bool Belongs(Note n) => Searching ? !Store.IsLocked(n) && new SearchFilters { Scope = Scope }.Allow(n) : InSection(n);
 
     private void StopSearching()
     {

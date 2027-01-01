@@ -18,7 +18,7 @@ namespace NeatlyApp;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
-    private enum Section { Notes, Reminders, Archive, Trash, Label }
+    private enum Section { Notes, Reminders, Archive, Trash, Label, Locked }
     private enum Sort { Edited, Created, Title }
 
     private readonly NoteStore? _store;
@@ -120,6 +120,7 @@ public sealed partial class MainWindow : Window
         Shortcut(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => New(true));
         Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => OnFindKey(false));
         Shortcut(VirtualKey.H, VirtualKeyModifiers.Control, () => OnFindKey(true));
+        Shortcut(VirtualKey.F1, VirtualKeyModifiers.None, ShowHelp);
         Shortcut(VirtualKey.F9, VirtualKeyModifiers.None, () => PutBeside(!_settings.NoteBeside));
         Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, Back);
         Shortcut(VirtualKey.Right, VirtualKeyModifiers.Menu, Forward);
@@ -144,13 +145,17 @@ public sealed partial class MainWindow : Window
         if (Store.Unreadable > 0) Tell(InfoBarSeverity.Warning, $"{Store.Unreadable} of your notes or labels are damaged and can't be shown. They haven't been changed.");
         try { Store.CleanUpPhotos(); } catch (Exception e) when (IsStorageError(e)) { /* Next time. */ }
         StartReminders(folder);
+        StartBackups();
+        StartLocked();
+        var pages = Store.Previews(Task.FromResult);
+        _ = Task.Run(() => { using (pages) pages.CleanUp(); });
         _ = _sync.Run();
     }
 
     private void Shortcut(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
     {
         var a = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
-        a.Invoked += (_, e) => { e.Handled = true; action(); };
+        a.Invoked += (_, e) => { e.Handled = true; if (Pad == null) action(); };
         Root.KeyboardAccelerators.Add(a);
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
     }
@@ -179,10 +184,10 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
-        if (!Leave())
+        if (!ShutSmalls() || !Leave())
         {
             e.Cancel = true;
-            if (await Ask("Close without saving?", "Your last changes couldn't be saved.", "Close anyway", ContentDialogButton.Close)) { _note = null; RequestClose(); }
+            if (await Ask("Close without saving?", "Your last changes couldn't be saved.", "Close anyway", ContentDialogButton.Close)) { _note = null; foreach (var s in _smalls.ToList()) s.LetGo(); RequestClose(); }
             return;
         }
         Finish();
@@ -191,7 +196,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Closes the window from code, which doesn't raise the Closing event.</summary>
     internal void RequestClose()
     {
-        if (Leave()) { Finish(); Close(); }
+        if (ShutSmalls() && Leave()) { Finish(); Close(); }
     }
 
     private void Finish()
@@ -205,6 +210,11 @@ public sealed partial class MainWindow : Window
         AppWindow.Hide(); // Sync can take a moment to write the last changes.
         _sync.Close();
         StopReminders();
+        _backupTimer.Stop();
+        _lockTimer.Stop();
+        PcLock.Stop(Handle);
+        QuickKey.Set(WinRT.Interop.WindowNative.GetWindowHandle(this), null, () => { });
+        _previews?.Dispose();
         Store.Dispose();
     }
 
@@ -286,7 +296,7 @@ public sealed partial class MainWindow : Window
         _refreshing = true;
         Nav.MenuItems.Clear();
         _newLabelItem.SelectsOnInvoked = false;
-        foreach (var i in (object[])[_notesItem, _remindersItem, _archiveItem, _trashItem, new NavigationViewItemSeparator()]) Nav.MenuItems.Add(i);
+        foreach (var i in (object[])[_notesItem, _remindersItem, _lockedItem, _archiveItem, _trashItem, new NavigationViewItemSeparator()]) Nav.MenuItems.Add(i);
         foreach (var label in Store.Labels)
         {
             var item = new NavigationViewItem { Content = label.Name, Icon = LabelLook.Icon(label.Icon, label.Color, Dark) };
@@ -299,9 +309,10 @@ public sealed partial class MainWindow : Window
             Nav.MenuItems.Add(item);
         }
         Nav.MenuItems.Add(_newLabelItem);
-        Nav.SelectedItem = _page == Sync ? SyncItem : _page == Options ? Nav.SettingsItem : _section switch
+        Nav.SelectedItem = _page == Sync ? SyncItem : _page == Options ? Nav.SettingsItem : _page == Guide ? HelpItem : _section switch
         {
             Section.Reminders => _remindersItem,
+            Section.Locked => _lockedItem,
             Section.Archive => _archiveItem,
             Section.Trash => _trashItem,
             Section.Label => Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as Label)?.Id == _label) ?? _notesItem,
@@ -313,15 +324,17 @@ public sealed partial class MainWindow : Window
     private void OnNavigated(NavigationView sender, NavigationViewSelectionChangedEventArgs e)
     {
         if (_refreshing || e.SelectedItem is not NavigationViewItem item) return;
-        ShowPage(e.IsSettingsSelected ? Options : item == SyncItem ? Sync : null);
+        ShowPage(e.IsSettingsSelected ? Options : item == SyncItem ? Sync : item == HelpItem ? Guide : null);
         if (_page != null) return;
-        var (section, label) = item == _remindersItem ? (Section.Reminders, null) : item == _archiveItem ? (Section.Archive, null) : item == _trashItem ? (Section.Trash, null)
+        var (section, label) = item == _remindersItem ? (Section.Reminders, null) : item == _lockedItem ? (Section.Locked, null) : item == _archiveItem ? (Section.Archive, null) : item == _trashItem ? (Section.Trash, null)
             : item.Tag is Label l ? (Section.Label, l.Id) : (Section.Notes, (string?)null);
         Go(section, label);
         OpenFirst();
+        if (section == Section.Locked && Store is { IsVaultOpen: false, LockedCount: > 0 }) OnOpenLocked(this, new());
     }
 
     internal void ShowSync(bool on) => ShowPage(on ? Sync : null);
+    internal void ShowHelp() { ShowPage(Guide); BuildNav(); }
     internal void ShowSettings(bool on) { ShowPage(on ? Options : null); BuildNav(); }
 
     internal void ScrollSettings(double to) { Options.UpdateLayout(); Options.ScrollTo(to); }
@@ -332,7 +345,7 @@ public sealed partial class MainWindow : Window
         _page = page;
         if (page != null) { SaveNow(); StopPicking(); }
         if (page == Sync) Sync.Update(); else if (page == Options) Options.Update();
-        foreach (var e in (UIElement[])[Sync, Options, NotesView]) e.Visibility = e == (page ?? NotesView) ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var e in (UIElement[])[Sync, Options, Guide, NotesView]) e.Visibility = e == (page ?? NotesView) ? Visibility.Visible : Visibility.Collapsed;
         if (changed) { Motion.Enter(page ?? NotesView, 18); Went(); }
     }
 
@@ -374,8 +387,9 @@ public sealed partial class MainWindow : Window
 
     // ---- The list ----------------------------------------------------------------------------
 
-    private bool InSection(Note n) => _section switch
+    private bool InSection(Note n) => Store.IsLocked(n) == (_section == Section.Locked) && _section switch
     {
+        Section.Locked => true,
         Section.Notes => !n.IsTrashed && !n.IsArchived,
         Section.Reminders => n.ReminderAt != null && !n.IsTrashed,
         Section.Archive => n.IsArchived && !n.IsTrashed,
@@ -397,7 +411,7 @@ public sealed partial class MainWindow : Window
             if (place >= 0 && Belongs(_note!) && !results.Contains(_note!)) results.Insert(Math.Min(place, results.Count), _note!);
             return results;
         }
-        var found = Store.Notes.Where(n => InSection(n) && (SearchFilters.IsType(n, Type) || place >= 0 && n == _note));
+        var found = (_section == Section.Locked ? Store.LockedNotes : Store.Notes).Where(n => InSection(n) && !(n.IsBlank && IsOut(n)) && (SearchFilters.IsType(n, Type) || place >= 0 && n == _note));
         IEnumerable<Note> sorted = _section == Section.Trash ? found.OrderByDescending(n => n.TrashedAt)
             : _section == Section.Reminders ? found.OrderBy(n => n.ReminderAt)
             : SortBy == Sort.Edited ? found.OrderByDescending(n => n.UpdatedAt)
@@ -410,9 +424,10 @@ public sealed partial class MainWindow : Window
     private void Refresh(bool afresh = false)
     {
         if (_store == null) return;
+        foreach (var s in _smalls.ToList()) s.Look();
         Went();
         var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, width: _photoWidth), name => Store.Photos.Ratio(name))).ToList();
-        foreach (var gone in _rows.Keys.Except(Store.Notes).ToList()) _rows.Remove(gone);
+        foreach (var gone in _rows.Keys.Where(n => !Store.Has(n)).ToList()) _rows.Remove(gone);
         if (Picking && _picks.RemoveWhere(n => !wanted.Any(r => r.Note == n)) > 0) { Later(ShowPicks); }
         void Fill()
         {
@@ -432,7 +447,7 @@ public sealed partial class MainWindow : Window
         if (afresh || !wanted.SequenceEqual(_shown)) Glide(Fill); else Fill();
 
         ShowFilters();
-        SectionTitle.Text = Searching ? "Search" : _section switch { Section.Reminders => "Reminders", Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "" };
+        SectionTitle.Text = Searching ? "Search" : _section switch { Section.Reminders => "Reminders", Section.Locked => "Locked", Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "" };
         ShowGreeting();
         ShowComingUp();
         SectionNote.Text = Searching ? wanted.Count == 1 ? "1 result" : $"{wanted.Count} results" : _section == Section.Notes ? $"{DateTime.Now:dddd}, {DateTime.Now:M}" : wanted.Count == 1 ? "1 note" : $"{wanted.Count} notes";
@@ -456,6 +471,7 @@ public sealed partial class MainWindow : Window
                 Section.Label => ("No notes here yet", "New notes you make here get this label automatically."),
                 _ => ("A clean slate", "Press Ctrl+N to jot something down, or restore a backup in Settings."),
             };
+        ShowLocked(wanted.Count);
     }
 
     private void Later(Action action) => DispatcherQueue.TryEnqueue(() => action());
@@ -599,7 +615,7 @@ public sealed partial class MainWindow : Window
         {
             if ((e.OriginalSource as ListViewItem)?.Content is not NoteRow { Note: var note }) return;
             e.Handled = true;
-            if (note.IsTrashed) _ = DeleteForever(note); else Trash(note);
+            if (note.IsTrashed || Store.IsLocked(note)) _ = DeleteForever(note); else Trash(note);
             return;
         }
         e.Handled = true;
@@ -624,12 +640,20 @@ public sealed partial class MainWindow : Window
             Add("Restore", "\uE7A7", () => Untrash(note));
             Add("Delete forever", "\uE74D", () => _ = DeleteForever(note));
         }
+        else if (Store.IsLocked(note))
+        {
+            Add("Remove lock", "\uE785", () => RemoveLock(note));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add("Delete forever", "\uE74D", () => _ = DeleteForever(note));
+        }
         else
         {
             if (!Picking) Add("Select", "\uE762", () => StartPicking(note));
             Add(note.IsPinned ? "Unpin" : "Pin", note.IsPinned ? "\uE77A" : "\uE718", () => SetPinned(note, !note.IsPinned));
             Add(note.IsArchived ? "Unarchive" : "Archive", "\uE7B8", () => SetArchived(note, !note.IsArchived));
             Add("Duplicate", "\uE8C8", () => Duplicate(note));
+            if (!Picking) Add("Keep on top", "\uE8A7", () => KeepOnTop(note));
+            Add("Lock", "\uE72E", () => _ = LockNotes([note]));
             menu.Items.Add(new MenuFlyoutSeparator());
             Add("Move to trash", "\uE74D", () => Trash(note));
         }
@@ -647,16 +671,16 @@ public sealed partial class MainWindow : Window
 
     internal void New(bool checklist) => New(label =>
     {
-        var note = Store.Create(checklist, label);
+        var note = _section == Section.Locked ? Store.CreateLocked(checklist) : Store.Create(checklist, label);
         if (_settings.NoteColour != "default") note.Color = _settings.NoteColour;
         return note;
-    });
+    }, _section == Section.Locked && Store.IsVaultOpen); // One made among locked notes is locked too.
 
-    private void New(Func<string?, Note> make)
+    private void New(Func<string?, Note> make, bool stay = false)
     {
         if (_dialogOpen || !Leave()) return;
         var remind = _section == Section.Reminders; // A new note there is one to be reminded of.
-        if (_section is Section.Reminders or Section.Archive or Section.Trash) { _section = Section.Notes; BuildNav(); }
+        if (_section is Section.Reminders or Section.Archive or Section.Trash || _section == Section.Locked && !stay) { _section = Section.Notes; BuildNav(); }
         Go(_section, _label);
         var note = make(_label);
         Open(note);
@@ -709,7 +733,7 @@ public sealed partial class MainWindow : Window
 
     private void PutBack(Note note, bool pinned, bool archived)
     {
-        if (!Store.Notes.Contains(note) || !Try(() => Store.PutBack(note, pinned, archived))) return;
+        if (!Store.Has(note) || !Try(() => Store.PutBack(note, pinned, archived))) return;
         Refresh();
         if (Belongs(note) && _settings.NoteBeside) Open(note);
     }

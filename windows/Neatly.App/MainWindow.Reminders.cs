@@ -48,7 +48,7 @@ public sealed partial class MainWindow
         {
             foreach (var due in Store.DueReminders())
             {
-                if (!_reminding.Show(due, _settings.RemindersShowText)) { refused = true; continue; }
+                if (!_reminding.Show(due, _settings.RemindersShowText && !Store.IsLocked(due.Note))) { refused = true; continue; }
                 Store.WentOff(due.Note);
                 any = true;
             }
@@ -83,12 +83,14 @@ public sealed partial class MainWindow
     internal void Follow(Link link)
     {
         if (_store == null || Store.NoteById(link.Id) is not { } note) return;
-        if (link.Action == Link.Open) { CloseViewer(); Reveal(note); return; }
+        if (link.Action == Link.Open) { CloseViewer(); if (Store.IsLocked(note) && !Store.IsVaultOpen) _ = ShowThen(note); else Reveal(note); return; }
         if (!Try(() => Away.Do(Store, note, link))) return;
         Refresh();
         if (note == _note) ShowState();
         CheckReminders();
     }
+
+    private async Task ShowThen(Note note) { GoToLocked(); if (await OpenLocked()) Reveal(note); }
 
     // ---- The list ----------------------------------------------------------------------------
 
@@ -175,7 +177,7 @@ public sealed partial class MainWindow
         SaveNow();
         var flyout = new Flyout { Placement = FlyoutPlacementMode.Bottom };
         var repeat = note.ReminderAt == null ? Repeats.None : note.Repeat;
-        void Choose(long? at, string? again = null) { flyout.Hide(); if (Store.Notes.Contains(note) && !note.IsTrashed) SetReminder(note, at, at == null ? Repeats.None : again ?? repeat); }
+        void Choose(long? at, string? again = null) { flyout.Hide(); if (Store.Has(note) && !note.IsTrashed) SetReminder(note, at, at == null ? Repeats.None : again ?? repeat); }
         TextBlock Words(string text, string style) => new() { Text = text, Style = (Style)Application.Current.Resources[style], TextWrapping = TextWrapping.Wrap };
         Button Wide(UIElement content, string name, Action click)
         {

@@ -275,11 +275,11 @@ Everything here is built in both apps: `windows/Neatly.Core/Sync/` and `app/.../
 
 - `fixtures/sync-merges.json` holds merges and edits that both apps must answer identically. `fixtures/sync-windows/` and `fixtures/sync-android/` are folders each app wrote and both must open.
 - Both apps' tests also run the random histories from `simulate.py` on the real code, and whole simulated devices with late files, failed writes and restarts.
+- `LockedNoteTests.cs` covers locking on Windows, and `SyncerTests.cs` covers what it does to sync.
 - `DriveTests.cs` and `DriveTest.kt` sync through a pretend Google Drive, including one that drops connections, loses answers and refuses requests.
 - `Neatly.exe --check sync report.txt` and `--check google` run the Windows app's window against a second pretend device.
 
 Not done:
 
-- Windows has no locked notes.
 - "After a day, tell the person" about a file that won't open appears on the Sync screen only.
 - Google sync has been tried between a real phone and a Windows PC. Folder sync has only been tried with an Android emulator, copying the folder by hand, and not with Syncthing itself.

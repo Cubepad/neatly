@@ -26,6 +26,8 @@ internal static class Themes
     public static event Action? WindowsColoursChanged;
     static Themes() => Windows.ColorValuesChanged += (_, _) => WindowsColoursChanged?.Invoke();
 
+    /// <summary>These and your own, with Windows' colour last.</summary>
+    public static IEnumerable<ColourTheme> With(IEnumerable<ColourTheme> mine) => [.. All[..^1], .. mine, All[^1]];
     public static ColourTheme Find(string? key) => All.FirstOrDefault(t => t.Key == key) ?? All[0];
 
     /// <summary>The theme's colours at a Material tone, from 0 (black) to 100 (white).</summary>

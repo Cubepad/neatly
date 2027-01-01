@@ -135,6 +135,48 @@ public sealed class SyncerTests : IDisposable
     }
 
     [Fact]
+    public void LockedNotesStayHere()
+    {
+        var (a, b) = Two();
+        var n = Write(a, "Diary", "Dear diary"); var label = a.Store.AddLabel("Home"); a.Store.SetLabel(n, label.Id, true);
+        Settle(a, b);
+        Assert.True(b.Note(n.Id).Title == "Diary");
+        a.Store.MakeVault([1]); a.Store.Lock(n, syncing: true);
+        var early = Write(a, "Never synced"); a.Store.Lock(early, true);
+        Settle(a, b);
+        Assert.Empty(b.Store.Notes);
+        Assert.DoesNotContain(a.Folder.Files.Keys, k => k.Contains(early.Id));
+        // A change made there before it heard about the lock doesn't touch it, whether or not it can be read now.
+        n.Title = "Private diary"; a.Store.Save(n);
+        a.Store.ShutVault();
+        Settle(a, b);
+        Reopen(a);
+        Settle(a, b);
+        Assert.Equal((0, 2), (a.Store.Notes.Count, a.Store.LockedCount));
+        Assert.Equal(0, a.Sync.Sync().Written);
+        // Removing the lock brings it back everywhere.
+        a.Store.OpenVault([1]);
+        a.Store.Unlock(a.Store.LockedNotes.Single(x => x.Id == n.Id));
+        Settle(a, b);
+        Assert.Equal(("Private diary", "Dear diary", label.Id), (b.Note(n.Id).Title, b.Note(n.Id).Content, b.Note(n.Id).LabelIds.Single()));
+    }
+
+    [Fact]
+    public void AnotherDevicesChangeDoesntUndoALock()
+    {
+        var (a, b) = Two();
+        var n = Write(a, "Diary", "Dear diary");
+        Settle(a, b);
+        a.Store.MakeVault([1]); a.Store.Lock(n, true); a.Sync.Sync();
+        b.Edit(b.Note(n.Id), x => x.Content = "Changed meanwhile"); b.Sync.Sync();
+        for (var i = 0; i < 4; i++) { Copy(a, b); Copy(b, a); a.Sync.Sync(); b.Sync.Sync(); }
+        Assert.Equal((0, "Dear diary"), (a.Store.Notes.Count, a.Store.LockedNotes.Single().Content));
+        a.Store.Unlock(n);
+        Settle(a, b);
+        Assert.Single(b.Store.Notes);
+    }
+
+    [Fact]
     public void LabelsKeepTheirLooks()
     {
         var (a, b) = Two();
