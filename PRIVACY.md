@@ -29,7 +29,7 @@ You can sync through a folder instead, using an app such as Syncthing. Neatly en
 
 ## Other times information leaves your device
 
-- **Link previews (Android):** when a note has a web link, Neatly contacts that website to get its title and picture. Like any site you visit, it can see your IP address. You can turn this off in Settings.
+- **Link previews:** when a note has a web link, Neatly contacts that website to get its title and picture. Like any site you visit, it can see your IP address. You can turn this off in Settings.
 - **Dictation (Android):** this uses your phone's speech service, which has its own privacy policy.
 - **Sharing and backups:** these go wherever you send or save them. Automatic backups are encrypted with a password. Backups you make yourself with **Back up notes** aren't encrypted.
 
