@@ -112,12 +112,7 @@ public sealed partial class MainWindow
         ToolRow.Visibility = text && !note.IsTrashed ? Visibility.Visible : Visibility.Collapsed;
         ChecklistScroll.Visibility = text ? Visibility.Collapsed : Visibility.Visible;
         if (text) { if (Editor.Text != note.Content || Editor.Box.IsReadOnly != note.IsTrashed) Editor.Load(note.Content, note.IsTrashed, Editor.Cursor); }
-        else
-        {
-            // The items have been replaced, so the rows have to be too.
-            var focused = Checklist.Children.OfType<Grid>().FirstOrDefault(r => r.Children.Contains(FocusManager.GetFocusedElement(Root.XamlRoot) as UIElement))?.Tag as string;
-            BuildChecklist(note, focused);
-        }
+        else BuildChecklist(note);
         _loading = false;
         ShowState();
     }
@@ -126,7 +121,7 @@ public sealed partial class MainWindow
     private void CatchUp()
     {
         if (_loading || _note is not { IsTrashed: false } note || !Store.Notes.Contains(note)) return;
-        if (!note.IsChecklist) Editor.CatchUp();
+        if (note.IsChecklist) TakeInItems(); else Editor.CatchUp();
         OnTitleChanged(TitleBox, null!);
     }
 
@@ -190,6 +185,7 @@ public sealed partial class MainWindow
         }
         foreach (var e in (UIElement[])[PinButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton]) Show(e, !n.IsTrashed);
         Show(RestoreButton, n.IsTrashed);
+        foreach (var e in (UIElement[])[SortItemsButton, UntickButton, ClearButton, ListSeparator]) Show(e, n.IsChecklist && !n.IsTrashed);
         Actions.OverflowButtonVisibility = n.IsTrashed ? CommandBarOverflowButtonVisibility.Collapsed : CommandBarOverflowButtonVisibility.Auto;
         PinButton.IsChecked = n.IsPinned;
         Name(PinButton, n.IsPinned ? "Unpin" : "Pin");
@@ -209,6 +205,8 @@ public sealed partial class MainWindow
         var done = items.Count(i => i.Checked);
         Progress.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ProgressLine.Value = items.Count > 0 ? (double)done / items.Count : 0;
+        UntickButton.IsEnabled = ClearButton.IsEnabled = done > 0;
+        SortItemsButton.IsEnabled = items.Count > 1;
         ProgressText.Text = done == items.Count ? "Done!" : $"{done} of {items.Count} done";
     }
 
@@ -354,7 +352,7 @@ public sealed partial class MainWindow
     // ---- Title -------------------------------------------------------------------------------
 
     /// <summary>What a text box holds, given what was put in it. Text boxes change line endings; that isn't an edit.</summary>
-    private static string Typed(TextBox box, string was) =>
+    internal static string Typed(TextBox box, string was) =>
         LineEndings.Normalize(box.Text) is var now && now == LineEndings.Normalize(was) ? was : LineEndings.Splice(was, now);
 
     private void OnTitleChanged(object sender, TextChangedEventArgs e)
@@ -370,152 +368,7 @@ public sealed partial class MainWindow
         if (e.Key != VirtualKey.Enter || _note == null) return;
         e.Handled = true;
         if (!_note.IsChecklist) Editor.FocusText();
-        else if (_note.Items.Count == 0) AddItem(_note, 0, 0);
-        else (Checklist.Children.OfType<Grid>().FirstOrDefault()?.Children[1] as TextBox)?.Focus(FocusState.Programmatic);
-    }
-
-    // ---- Checklists --------------------------------------------------------------------------
-
-    private static bool AllDone(Note note) => note.Items.Where(i => i.Text.Trim().Length > 0).ToList() is { Count: > 0 } written && written.All(i => i.Checked);
-
-    private void AddItem(Note note, int index, int indent, string text = "")
-    {
-        var added = note.InsertItem(index, indent);
-        if (text.Length > 0) added.Text = text;
-        Changed();
-        BuildChecklist(note, added.Id);
-    }
-
-    /// <summary>What's after the cursor goes to an item of its own.</summary>
-    internal void SplitItem(Note note, int index, TextBox box)
-    {
-        var item = note.Items[index];
-        var (before, after) = (box.Text[..box.SelectionStart], box.Text[(box.SelectionStart + box.SelectionLength)..]);
-        if (after.Length == 0 && box.SelectionLength == 0) { item.Text = Typed(box, item.Text); AddItem(note, index + 1, item.Indent); return; }
-        item.Text = box.Text = before; // The box too, because it may still have typing to report.
-        var added = note.InsertItem(index + 1, item.Indent);
-        added.Text = after;
-        Changed();
-        BuildChecklist(note, added.Id, 0);
-    }
-
-    /// <summary>Joins an item to the end of the one above it. An empty first item just goes.</summary>
-    internal void JoinItem(Note note, int index, TextBox box)
-    {
-        var (items, item) = (note.Items, note.Items[index]);
-        var into = items[index > 0 ? index - 1 : 1];
-        var at = index > 0 ? into.Text.Length : 0;
-        if (index > 0) into.Text += box.Text;
-        note.RemoveItem(item);
-        Changed();
-        BuildChecklist(note, into.Id, at);
-    }
-
-    internal TextBox? ItemBox(int index) => index < 0 ? null : (Checklist.Children.ElementAtOrDefault(index) as Grid)?.Children[1] as TextBox;
-
-    /// <summary>Whether the cursor is on the first or last line of a box, so an arrow key would leave it.</summary>
-    private static bool OnEdge(TextBox box, bool top)
-    {
-        if (box.Text.Length == 0) return true;
-        double Y(int i) => box.GetRectFromCharacterIndex(Math.Clamp(i, 0, box.Text.Length - 1), i >= box.Text.Length).Y;
-        return Math.Abs(Y(box.SelectionStart + box.SelectionLength) - Y(top ? 0 : box.Text.Length)) < 2;
-    }
-
-    private Note? _listed;
-
-    /// <param name="cursor">Where in the focused item the cursor goes, or null for its end.</param>
-    private void BuildChecklist(Note note, string? focus = null, int? cursor = null)
-    {
-        // When a line is added or taken away, the others make room for it.
-        var before = note == _listed ? Checklist.Children.OfType<Grid>().ToDictionary(r => (string)r.Tag, r => r.ActualOffset.Y) : null;
-        _listed = note;
-        BuildItems(note, focus, cursor);
-        if (before == null) return;
-        Checklist.UpdateLayout();
-        foreach (var row in Checklist.Children.OfType<Grid>())
-            if (!before.TryGetValue((string)row.Tag, out var was)) Motion.Enter(row, -10);
-            else if (Math.Abs(was - row.ActualOffset.Y) > 1) Motion.Glide(row, 0, was - row.ActualOffset.Y);
-    }
-
-    private void BuildItems(Note note, string? focus, int? cursor)
-    {
-        Checklist.Children.Clear();
-        var items = note.Items;
-        for (var n = 0; n < items.Count; n++)
-        {
-            var (item, index) = (items[n], n);
-            var check = new CheckBox { Padding = new(8, 6, 0, 0), IsChecked = item.Checked, IsEnabled = !note.IsTrashed, MinWidth = 0, Margin = new(item.Indent * 28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
-            var box = new TextBox { Text = item.Text, IsReadOnly = note.IsTrashed, PlaceholderText = "List item", Style = (Style)Root.Resources["PlainTextBox"], FontSize = 16 * _settings.TextSize / 100.0, Opacity = item.Checked ? 0.55 : 1, OpacityTransition = new() };
-            AutomationProperties.SetName(box, "List item");
-            AutomationProperties.SetName(check, item.Text.Length > 0 ? item.Text : "List item");
-            check.Click += (_, _) =>
-            {
-                var had = AllDone(note);
-                note.Tick(item, check.IsChecked == true);
-                foreach (var (row, i) in Checklist.Children.OfType<Grid>().Zip(items))
-                {
-                    ((CheckBox)row.Children[0]).IsChecked = i.Checked; // Its sub-items may have been ticked with it.
-                    ((TextBox)row.Children[1]).Opacity = i.Checked ? 0.55 : 1;
-                }
-                Changed();
-                if (!had && AllDone(note)) { Celebrate(check); Motion.Pop(ProgressText); }
-            };
-            box.TextChanged += (_, _) =>
-            {
-                if (note.IsTrashed || Typed(box, item.Text) is var now && now == item.Text) return;
-                item.Text = now;
-                AutomationProperties.SetName(check, now.Length > 0 ? now : "List item");
-                Changed();
-            };
-            box.Paste += async (_, e) =>
-            {
-                // Several lines become several items.
-                e.Handled = true;
-                try
-                {
-                    var data = Clipboard.GetContent();
-                    if (note.IsTrashed || !data.Contains(StandardDataFormats.Text)) return;
-                    var lines = LineEndings.Normalize(await data.GetTextAsync()).Split('\n').Where(l => l.Trim().Length > 0).ToList();
-                    if (lines.Count == 0 || note != _note) return;
-                    box.SelectedText = lines[0];
-                    box.Select(box.SelectionStart + box.SelectionLength, 0);
-                    if (lines.Count == 1) return;
-                    item.Text = Typed(box, item.Text);
-                    var last = item;
-                    for (var i = 1; i < lines.Count; i++) (last = note.InsertItem(index + i, item.Indent)).Text = lines[i];
-                    Changed(); BuildChecklist(note, last.Id);
-                }
-                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException) { /* Another app is using the clipboard. */ }
-            };
-            box.PreviewKeyDown += (_, e) =>
-            {
-                if (note.IsTrashed) return;
-                if (e.Key == VirtualKey.Enter)
-                {
-                    e.Handled = true;
-                    SplitItem(note, index, box);
-                }
-                else if (e.Key == VirtualKey.Back && box.SelectionStart == 0 && box.SelectionLength == 0 && items.Count > 1 && (index > 0 || box.Text.Length == 0))
-                {
-                    e.Handled = true;
-                    JoinItem(note, index, box);
-                }
-                else if (e.Key is VirtualKey.Up or VirtualKey.Down && ItemBox(index + (e.Key == VirtualKey.Up ? -1 : 1)) is { } next && OnEdge(box, e.Key == VirtualKey.Up))
-                {
-                    e.Handled = true;
-                    next.Focus(FocusState.Programmatic);
-                    next.SelectionStart = Math.Min(box.SelectionStart, next.Text.Length);
-                }
-            };
-            var row = new Grid { Tag = item.Id, ColumnDefinitions = { new() { Width = GridLength.Auto }, new() { Width = new(1, GridUnitType.Star) } } };
-            Grid.SetColumn(box, 1);
-            row.Children.Add(check); row.Children.Add(box);
-            Checklist.Children.Add(row);
-            if (item.Id == focus) box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = cursor ?? box.Text.Length; };
-        }
-        if (note.IsTrashed) return;
-        var add = new Button { Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { new FontIcon { Glyph = "\uE710", FontSize = 14 }, new TextBlock { Text = "Add item" } } }, Padding = new(3, 6, 12, 6), Style = (Style)Application.Current.Resources["SubtleButtonStyle"], Margin = new(0, 4, 0, 0) };
-        add.Click += (_, _) => AddItem(note, items.Count, 0);
-        Checklist.Children.Add(add);
+        else if (ItemRows.FirstOrDefault(r => !r.Item.Checked) is { } first) first.Box.Focus(FocusState.Programmatic);
+        else AddItem(_note, null);
     }
 }

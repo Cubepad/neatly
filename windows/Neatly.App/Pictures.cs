@@ -42,7 +42,7 @@ internal static class Pictures
                 root.RequestedTheme = ElementTheme.Dark; await Shot(name + "-dark");
                 root.RequestedTheme = ElementTheme.Light;
             }
-            await Task.Delay(300); scale = root.XamlRoot!.RasterizationScale; Size(1240, 800);
+            await Task.Delay(300); while (root.XamlRoot == null) await Task.Delay(50); scale = root.XamlRoot!.RasterizationScale; Size(1240, 800);
             bool Want(string p) => part == p || part == "all";
             if (Want("screens")) await Both("empty");
 
@@ -74,11 +74,16 @@ internal static class Pictures
             var only = Text("", "", "default"); store.AddPhotos(only, [store.Photos.Add(await Lake(1200, 800)), store.Photos.Add(await Lake())]); store.SetPinned(only, true);
             var trip = Text("Lisbon in spring", "# Things to do\n- Tram 28 before breakfast\n- **Pastéis** in Belém, twice\n- Sunset at the *Miradouro da Graça*\n\n## Where we're staying\nA small flat near ==Alfama==, up four flights of stairs.\n> Pack light!\nWifi code: `alfama-1974` by the door\n\n1. Book the train to Sintra\n2. Check in online at https://flytap.com", "peach", travel, home);
             store.SetPinned(trip, true); store.SetPinned(shop, true);
+            var now = DateOnly.FromDateTime(DateTime.Now);
+            shop.SetIndent(shop.Items[3], 1); (shop.Items[2].Due, shop.Items[4].Due) = (now.AddDays(1), now.AddDays(-1));
+            shop.InsertItem(5).Text = "Olive oil, the good one from the market if they still have it"; shop.Items[5].Due = now.AddDays(12); store.Save(shop);
             window.BuildNav(); window.SaveNow(); window.New(false); window.Trash(window.OpenNote!); // Shows everything above.
             if (Want("film")) await Film(window, to, trip, shop, lake, paint);
             if (Want("screens")) {
             window.Open(trip); await Both("note");
             window.Open(shop); await Both("list");
+            window.StartDrag(shop, window.ItemAt(0), window.ItemTop(0)); window.DragTo(window.ItemTop(0) + 90); await Both("list-drag"); window.LetGo();
+            var menu = window.PickDue(shop, window.ItemAt(0)); await Task.Delay(500); await Take((FrameworkElement)menu.Content, Path.Combine(to, "list-due.png")); menu.Hide();
             window.Open(lake); await Both("photo");
             window.Open(paint); await Shot("done");
             window.ShowSync(true); await Both("sync"); window.ShowSync(false);

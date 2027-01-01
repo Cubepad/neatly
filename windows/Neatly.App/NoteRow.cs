@@ -18,8 +18,11 @@ public sealed partial class RowGroup(string name) : INotifyPropertyChanged
 }
 
 /// <summary>A checklist item, as shown on its note's card.</summary>
-public sealed partial class RowItem(string text, bool done, int indent)
+public sealed partial class RowItem(string text, bool done, int indent, string due, bool late)
 {
+    public string Due { get; } = due;
+    public Visibility HasDue { get; } = due.Length > 0 && !late ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility IsLate { get; } = late ? Visibility.Visible : Visibility.Collapsed;
     public string Text { get; } = text;
     public Thickness Indent { get; } = new(Math.Min(indent, 2) * 18, 0, 0, 0);
     public Thickness Edge { get; } = new(done ? 0 : 1.5);
@@ -108,7 +111,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
     /// <summary>Screen readers read this out for the row.</summary>
     public override string ToString() => string.Join(", ", ((IEnumerable<string>)[Title, Pinned == Visibility.Visible ? "pinned" : "", Preview, _left, _count, When, .. _labels]).Where(s => s.Length > 0));
-    private List<(string, bool Checked, int Indent)> _items = [];
+    private List<(string, bool Checked, int Indent, string Due, bool Late)> _items = [];
     private string _left = "", _count = "";
     private List<string> _labels = [];
     private int _most;
@@ -134,8 +137,8 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
         Done = written.Count > 0 && ticked == written.Count ? "Done!" : $"{ticked}/{written.Count}";
         _left = Note.IsChecklist ? Line(body) : "";
         _count = HasItems == Visibility.Visible ? $"{ticked} of {written.Count} done" : "";
-        var shown = written.Where(i => !i.Checked).Concat(written.Where(i => i.Checked)).Take(Look.Items).Select(i => (Line(i.Text), i.Checked, i.Indent)).ToList();
-        if (!shown.SequenceEqual(_items)) { _items = shown; Items = [.. shown.Select(i => new RowItem(i.Item1, i.Checked, i.Indent))]; }
+        var shown = written.Where(i => !i.Checked).Concat(written.Where(i => i.Checked)).Take(Look.Items).Select(i => (Line(i.Text), i.Checked, i.Indent, i is { Checked: false, Due: { } d } ? Times.Due(d) : "", i is { Checked: false, Due: { } l } && Times.DaysUntil(l) < 0)).ToList();
+        if (!shown.SequenceEqual(_items)) { _items = shown; Items = [.. shown.Select(i => new RowItem(i.Item1, i.Checked, i.Indent, i.Item4, i.Item5))]; }
 
         var labels = Note.LabelIds.Select(l => store.LabelById(l)?.Name).OfType<string>().ToList();
         if (!labels.SequenceEqual(_labels) || _most != Look.Labels) { (_labels, _most) = (labels, Look.Labels); Labels = labels.Count > _most ? [labels[0], $"+{labels.Count - 1}"] : [.. labels]; }
@@ -149,6 +152,14 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
 internal static class Times
 {
+    public static int DaysUntil(DateOnly day) => day.DayNumber - DateOnly.FromDateTime(DateTime.Now).DayNumber;
+
+    /// <summary>"Today", "Friday" or "3 Dec".</summary>
+    public static string Due(DateOnly day) => DaysUntil(day) switch { 0 => "Today", 1 => "Tomorrow", -1 => "Yesterday", >= 2 and <= 6 => day.ToString("dddd"), _ => day.ToString("d MMM") };
+
+    /// <summary>The same inside a sentence, where "today" has a small letter.</summary>
+    public static string DueInLine(DateOnly day) => DaysUntil(day) is >= -1 and <= 1 ? Due(day).ToLower() : Due(day);
+
     /// <summary>The same as greeting() on Android.</summary>
     public static string Greeting => DateTime.Now.Hour switch { >= 5 and <= 11 => "Good morning", >= 12 and <= 16 => "Good afternoon", >= 17 and <= 21 => "Good evening", _ => "Late night thoughts" };
 

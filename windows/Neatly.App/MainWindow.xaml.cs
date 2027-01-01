@@ -112,6 +112,7 @@ public sealed partial class MainWindow : Window
         Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => Search.Focus(FocusState.Keyboard));
         Shortcut(VirtualKey.F9, VirtualKeyModifiers.None, () => PutBeside(!_settings.NoteBeside));
         Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, GoBack);
+        Root.PreviewKeyDown += (_, k) => { if (k.Key == VirtualKey.Escape && _drag != null) { k.Handled = true; Cancel(); } };
         Root.ActualThemeChanged += (_, _) => { Refresh(); Tint(); };
         Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else { Refresh(); if (_page == Sync) Sync.Update(); if (_sync.On && DateTimeOffset.Now - (_sync.LastAt ?? default) > TimeSpan.FromSeconds(30)) _ = _sync.Run(); } };
         AppWindow.Closing += OnClosing;
@@ -721,6 +722,7 @@ public sealed partial class MainWindow : Window
     {
         Paper.BackgroundTransition = blend ? new BrushTransition { Duration = TimeSpan.FromMilliseconds(Motion.Arrive) } : null;
         Paper.Background = (_note != null ? Palette.Brush(_note.Color, Dark) : null) ?? Themed("SheetBrush");
+        _drag?.Row.Colour(Paper.Background!);
     }
 
     private Brush? Themed(string key) => Palette.Theme(key, Dark);

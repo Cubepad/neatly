@@ -28,6 +28,27 @@
                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                 <Setter Property="MaxWidth" Value="110" />
             </Style>
+            <!-- A checklist item's due date. Soon is today or tomorrow. -->
+            <Style x:Key="DueChip" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="{ThemeResource ChipBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="8,2,8,3" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="FontSize" Value="12" />
+            </Style>
+            <Style x:Key="SoonChip" TargetType="Button" BasedOn="{StaticResource DueChip}">
+                <Setter Property="Background" Value="{ThemeResource SoftBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource OnSoftBrush}" />
+            </Style>
+            <Style x:Key="LateChip" TargetType="Button" BasedOn="{StaticResource DueChip}">
+                <Setter Property="Background" Value="{ThemeResource SystemFillColorCriticalBackgroundBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+            </Style>
+            <Style x:Key="LiftedItem" TargetType="Border">
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeBrush}" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            </Style>
             <DataTemplate x:Key="ChipTemplate" x:DataType="x:String">
                 <Border Background="{ThemeResource ChipBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="10,4">
                     <TextBlock Text="{x:Bind}" Style="{StaticResource ChipText}" />
@@ -39,7 +60,10 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="2" Text="{x:Bind Due}" Visibility="{x:Bind HasDue}" Style="{StaticResource SmallText}" Foreground="{ThemeResource TealBrush}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind Due}" Visibility="{x:Bind IsLate}" Style="{StaticResource SmallText}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" VerticalAlignment="Center" />
                     <Border Width="16" Height="16" CornerRadius="{ThemeResource ControlCornerRadius}" BorderThickness="{x:Bind Edge}" BorderBrush="{ThemeResource QuietBrush}" VerticalAlignment="Center" Margin="0,0,0,3">
                         <Border Background="{ThemeResource TealBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Visibility="{x:Bind Ticked}">
                             <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
@@ -364,6 +388,16 @@
                                 <AppBarButton.Icon><FontIcon Glyph="&#xE89F;" /></AppBarButton.Icon>
                             </AppBarButton>
                             <CommandBar.SecondaryCommands>
+                                <AppBarButton x:Name="SortItemsButton" Label="Sort A to Z" Click="OnSortItems">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE8CB;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="UntickButton" Label="Untick all" Click="OnUntickAll">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE739;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="ClearButton" Label="Remove completed" Click="OnClearTicked">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE75C;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarSeparator x:Name="ListSeparator" />
                                 <AppBarButton x:Name="DuplicateButton" Label="Duplicate" Click="OnDuplicate">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE8C8;" /></AppBarButton.Icon>
                                 </AppBarButton>
@@ -435,8 +469,9 @@
                             <TextBlock x:Name="ProgressText" Grid.Column="1" Style="{StaticResource BodyText}" FontWeight="SemiBold" Foreground="{ThemeResource TealBrush}" />
                         </Grid>
                         <local:NoteEditor x:Name="Editor" Grid.Row="4" />
-                        <ScrollViewer x:Name="ChecklistScroll" Grid.Row="4">
-                            <StackPanel x:Name="Checklist" Padding="0,4,0,24" />
+                        <!-- The handles sit in the margin, so the tick boxes line up with the title. -->
+                        <ScrollViewer x:Name="ChecklistScroll" Grid.Row="4" Margin="-26,0,-12,0">
+                            <StackPanel x:Name="Checklist" Padding="0,4,12,24" />
                         </ScrollViewer>
                     </Grid>
                     <Grid x:Name="Celebration" Grid.RowSpan="4" IsHitTestVisible="False" />

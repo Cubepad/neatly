@@ -223,7 +223,7 @@ public sealed partial class MainWindow
     internal void ApplyTextSize()
     {
         Editor.SetScale(_settings.TextSize / 100f);
-        foreach (var box in Checklist.Children.OfType<Grid>().SelectMany(r => r.Children.OfType<TextBox>())) box.FontSize = 16 * _settings.TextSize / 100.0;
+        foreach (var row in ItemRows) row.Box.FontSize = ItemSize;
     }
 
     internal void ApplyTrashDays()

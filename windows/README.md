@@ -20,6 +20,18 @@ They're in `%LOCALAPPDATA%\Neatly`. Each note is encrypted with a key that Windo
 
 Restoring a backup adds to what's there. It never removes notes, and restoring the same one twice changes nothing.
 
+## Checklists
+
+Drag an item by the handle on its left. Its sub-items come along, and **Esc** puts it back. The **⋯** on the right has due dates and the rest.
+
+| In an item | |
+| --- | --- |
+| Tab, Shift + Tab | Make it a sub-item, or a normal one again |
+| Alt + Up, Alt + Down | Move it |
+| Ctrl + Enter | Tick it |
+
+Finished items go under **Completed**. The open note's **⋯** menu sorts the list, unticks everything or removes what's completed, and you can undo each of those for a few seconds.
+
 ## Syncing
 
 Open **Sync** in the menu on the left and follow the steps. [The main README](../README.md#syncing-with-your-pc) has them too. Neatly syncs a few seconds after you change something, when you close it, and when another device has something new. With a folder it notices straight away. With Google it looks every 30 seconds and when you come back to the window.
@@ -80,7 +92,7 @@ dotnet run --project Neatly.App -- --check sync report.txt
 dotnet run --project Neatly.App -- --check google report.txt
 ```
 
-The last three drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing with a folder, and the `google` one covers signing in and syncing with a pretend Google. Both save pictures of the window beside the report. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
+The last three drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing with a folder, and the `google` one covers signing in and syncing with a pretend Google. Both save pictures of the window beside the report. The first takes a minute or two: add `everyday` or `large` to the end for half of it, which can run at the same time. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
 
 Released builds are trimmed, which can break things that work in debug. To run the check on a trimmed build:
 

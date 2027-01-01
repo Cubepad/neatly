@@ -69,6 +69,80 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal([false, false, true, false, true], l.Items.Select(i => i.Checked));
     }
 
+    /// <summary>A list written like "A a b* C*": small letters are sub-items, and a star is a tick.</summary>
+    private static Note Listed(NoteStore s, string items)
+    {
+        var l = s.Create(checklist: true); l.RemoveItem(l.Items[0]);
+        foreach (var w in items.Split(' ')) { var i = l.InsertItem(l.Items.Count, char.IsLower(w[0]) ? 1 : 0); i.Text = w.TrimEnd('*'); i.Checked = w.EndsWith('*'); }
+        return l;
+    }
+    private static string Written(Note l) => string.Join(' ', l.Items.Select(i => (i.Indent > 0 ? i.Text.ToLowerInvariant() : i.Text.ToUpperInvariant()) + (i.Checked ? "*" : "")));
+
+    [Theory]
+    [InlineData("A a b C", "A", 1, "C A a b", 1)] // Its sub-items come along.
+    [InlineData("A B b c D", "D", -1, "A D B b c", -1)] // Past a whole group.
+    [InlineData("A B* b* C", "A", 1, "B* b* C A", 1)] // Finished ones are shown elsewhere.
+    [InlineData("A B C", "A", 9, "B C A", 2)] // No further than the end.
+    [InlineData("A a B", "a", 1, "A B a", 1)] // A sub-item can change parents,
+    [InlineData("A a B", "a", -1, "A a B", 0)] // but not go above the first item.
+    [InlineData("A B b", "b", -1, "A b B", -1)]
+    [InlineData("a B", "a", 1, "B A", 1)] // One with no parent acts as a normal item.
+    [InlineData("A B*", "B", -1, "A B*", 0)]
+    public void MovingItems(string was, string item, int by, string now, int went)
+    {
+        using var s = Open();
+        var l = Listed(s, was);
+        Assert.Equal(went, l.Move(l.Items.First(i => i.Text == item), by));
+        Assert.Equal(now, Written(l));
+    }
+
+    [Theory]
+    [InlineData("A b* C*", null, "A b* N C*")] // Not between an item and its sub-item, or among the finished ones.
+    [InlineData("A* B*", null, "A* B* N")]
+    [InlineData("A b C", "A", "A n b C")] // A normal item here would take over the sub-items.
+    [InlineData("A b C", "b", "A b n C")]
+    [InlineData("A b C", "C", "A b C N")]
+    public void AddingAnItem(string was, string? after, string now)
+    {
+        using var s = Open();
+        var l = Listed(s, was);
+        l.AddItem(l.Items.FirstOrDefault(i => i.Text == after)).Text = "N";
+        Assert.Equal(now, Written(l));
+    }
+
+    [Fact]
+    public void TidyingAList()
+    {
+        using var s = Open();
+        var l = Listed(s, "B z* y C* x A");
+        l.SortItems();
+        Assert.Equal("A B z* y C* x", Written(l));
+        l.RemoveTicked();
+        Assert.Equal("A B y X", Written(l)); // What's left of a finished item stands on its own.
+        l.Tick(l.Items[1], true); l.UntickAll();
+        Assert.Equal("A B y X", Written(l));
+        l.RemoveItem(l.Items[1]);
+        Assert.Equal("A Y X", Written(l));
+        Assert.False(l.SetIndent(l.Items[0], 1)); // Nothing above it.
+        Assert.True(l.SetIndent(l.Items[1], 1));
+        Assert.Equal("A y X", Written(l));
+    }
+
+    [Fact]
+    public void DueDatesAreKeptAsOnAndroid()
+    {
+        string id;
+        using (var s = Open())
+        {
+            var l = Listed(s, "A B"); id = l.Id;
+            l.Items[0].Due = new(2026, 3, 29); l.Items[1].Due = new(2026, 1, 1); l.Items[1].Due = null;
+            Assert.Equal(1774742400000, l.Items[0].Json["due"]!.GetValue<long>());
+            Assert.False(l.Items[1].Json.ContainsKey("due"));
+            s.Save(l);
+        }
+        using (var s = Open()) Assert.Equal([new DateOnly(2026, 3, 29), null], s.Notes.Single(n => n.Id == id).Items.Select(i => i.Due));
+    }
+
     [Fact]
     public void NothingReadableIsOnDisk()
     {

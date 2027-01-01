@@ -164,16 +164,21 @@ public sealed partial class MainWindow
         VisualStateManager.GoToState(card, on ? "PointerOver" : "Normal", true);
         LiftCard(VisualTreeHelper.GetChild(card, 0), on);
     }
-    internal void AddItemFirst() => AddItem(_note!, 0, 0, "Sand the doors");
+    internal void AddItemFirst() => AddItem(_note!, null, "Sand the doors");
     internal void ShowNothing() => Shut();
     internal void PickTheme(string key) => Options.Pick(key);
-    internal void TickLast() { for (var i = 0; i < 2; i++) TickItem(Checklist.Children.Count - 1); }
+    internal void TickLast() { for (var i = 0; i < 2; i++) TickItem(0); }
     internal void TickItem(int index)
     {
-        var check = (CheckBox)((Grid)Checklist.Children[index]).Children[0];
+        var check = ItemRows[index].Check;
         ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)new Microsoft.UI.Xaml.Automation.Peers.CheckBoxAutomationPeer(check).GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Toggle)).Toggle();
     }
-    internal string TicksShown => string.Concat(Checklist.Children.OfType<Grid>().Select(r => ((CheckBox)r.Children[0]).IsChecked == true ? 'x' : '-'));
+    /// <summary>The rows as they're shown: small letters are sub-items, and a star is a tick.</summary>
+    internal string ItemsShown => string.Join(' ', ItemRows.Select(r => (r.Item.Indent > 0 ? r.Box.Text.ToLowerInvariant() : r.Box.Text.ToUpperInvariant()) + (r.Check.IsChecked == true ? "*" : "")));
+    internal ItemRow ItemAt(int index) => ItemRows[index];
+    internal ItemRow? ItemWithCursor => ItemRows.FirstOrDefault(r => r.Box.FocusState != FocusState.Unfocused);
+    internal double ItemTop(int index) => ItemRows[index].TransformToVisual(ChecklistScroll).TransformPoint(default).Y + 10;
+    internal string TicksShown => string.Concat(ItemRows.Select(r => r.Check.IsChecked == true ? 'x' : '-'));
 #endif
 
     private void Celebrate(FrameworkElement from)
