@@ -58,6 +58,7 @@ public sealed partial class MainWindow : Window
     internal void GoHome() { Go(Section.Notes); BuildNav(); }
     internal void GoToReminders() { Go(Section.Reminders); BuildNav(); }
     internal string Said => Toast.Message;
+    internal string Heading => SectionTitle.Text;
 
     public MainWindow(string folder)
     {
@@ -93,6 +94,9 @@ public sealed partial class MainWindow : Window
         Editor.Edited += () => { if (!_loading && _note != null) { _note.Content = Editor.Text; Changed(); } };
         Editor.StateChanged += UpdateTools;
         Editor.PicturePasted += OnPhotoPasted;
+        StartLinks();
+        Editor.FindAsked += OnFindKey;
+        Editor.Edited += ShowFound;
         Sync.Attach(this, _sync);
         Options.Attach(this, _settings);
         _sync.StateChanged += ShowSyncProblem;
@@ -114,11 +118,12 @@ public sealed partial class MainWindow : Window
         }
         Shortcut(VirtualKey.N, VirtualKeyModifiers.Control, () => New(false));
         Shortcut(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => New(true));
-        Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => Search.Focus(FocusState.Keyboard));
+        Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => OnFindKey(false));
+        Shortcut(VirtualKey.H, VirtualKeyModifiers.Control, () => OnFindKey(true));
         Shortcut(VirtualKey.F9, VirtualKeyModifiers.None, () => PutBeside(!_settings.NoteBeside));
         Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, GoBack);
-        Root.PreviewKeyDown += (_, k) => { if (k.Key == VirtualKey.Escape && _drag != null) { k.Handled = true; Cancel(); } };
-        Root.ActualThemeChanged += (_, _) => { Refresh(); Tint(); };
+        Root.PreviewKeyDown += (_, k) => { if (k.Key == VirtualKey.Escape && (_drag != null || Picking)) { k.Handled = true; if (_drag != null) Cancel(); else StopPicking(); } };
+        Root.ActualThemeChanged += (_, _) => { BuildNav(); Refresh(); Tint(); if (_note != null) ShowState(); };
         Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else { Refresh(); if (_page == Sync) Sync.Update(); if (_sync.On && DateTimeOffset.Now - (_sync.LastAt ?? default) > TimeSpan.FromSeconds(30)) _ = _sync.Run(); } };
         AppWindow.Closing += OnClosing;
         Body.SizeChanged += (_, _) => LayOut();
@@ -280,13 +285,13 @@ public sealed partial class MainWindow : Window
         foreach (var i in (object[])[_notesItem, _remindersItem, _archiveItem, _trashItem, new NavigationViewItemSeparator()]) Nav.MenuItems.Add(i);
         foreach (var label in Store.Labels)
         {
-            var item = Item(label.Name, "\uE8EC");
+            var item = new NavigationViewItem { Content = label.Name, Icon = LabelLook.Icon(label.Icon, label.Color, Dark) };
             item.Tag = label;
-            var rename = new MenuFlyoutItem { Text = "Rename", Icon = new FontIcon { Glyph = "\uE8AC" } };
+            var edit = new MenuFlyoutItem { Text = "Edit label", Icon = new FontIcon { Glyph = "\uE70F" } };
             var delete = new MenuFlyoutItem { Text = "Delete label", Icon = new FontIcon { Glyph = "\uE74D" } };
-            rename.Click += async (_, _) => await NameLabel(label);
+            edit.Click += async (_, _) => await EditLabel(label);
             delete.Click += async (_, _) => await DeleteLabel(label);
-            item.ContextFlyout = new MenuFlyout { Items = { rename, delete } };
+            item.ContextFlyout = new MenuFlyout { Items = { edit, delete } };
             Nav.MenuItems.Add(item);
         }
         Nav.MenuItems.Add(_newLabelItem);
@@ -321,7 +326,7 @@ public sealed partial class MainWindow : Window
     {
         var changed = _page != page;
         _page = page;
-        if (page != null) SaveNow();
+        if (page != null) { SaveNow(); StopPicking(); }
         if (page == Sync) Sync.Update(); else if (page == Options) Options.Update();
         foreach (var e in (UIElement[])[Sync, Options, NotesView]) e.Visibility = e == (page ?? NotesView) ? Visibility.Visible : Visibility.Collapsed;
         if (changed) Motion.Enter(page ?? NotesView, 18);
@@ -338,12 +343,12 @@ public sealed partial class MainWindow : Window
     private void Go(Section section, string? label = null)
     {
         if (_page != null) { ShowPage(null); BuildNav(); }
+        StopPicking();
         var moved = (_section, _label) != (section, label);
         Glide(() =>
         {
             (_section, _label) = (section, label);
-            Search.Text = "";
-            Types.SelectedItem = Types.Items[0];
+            StopSearching();
             Refresh(afresh: true);
         });
         if (moved) Motion.Enter(SectionTitle, 8);
@@ -351,36 +356,8 @@ public sealed partial class MainWindow : Window
 
     private async void OnNavInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs e)
     {
-        if (e.InvokedItemContainer == _newLabelItem) await NameLabel(null);
-    }
-
-    /// <summary>Asks for a label's name, then makes it or renames <paramref name="label"/>.</summary>
-    private async Task NameLabel(Label? label)
-    {
-        var box = new TextBox { Text = label?.Name ?? "", PlaceholderText = "Name", MaxLength = 40 };
-        AutomationProperties.SetName(box, "Label name");
-        box.SelectAll();
-        var dialog = new ContentDialog { Title = label == null ? "New label" : "Rename label", Content = box, PrimaryButtonText = label == null ? "Add" : "Rename", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary };
-        void Check()
-        {
-            var other = Store.FindLabel(box.Text);
-            dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(box.Text) && (other == null || other == label);
-            box.Description = other != null && other != label ? "There's already a label with this name." : null;
-        }
-        box.TextChanged += (_, _) => Check();
-        Check();
-        if (await Show(dialog) != ContentDialogResult.Primary) return;
-        if (Try(() => { if (label == null) Store.AddLabel(box.Text); else Store.RenameLabel(label, box.Text); })) { BuildNav(); Refresh(); }
-    }
-
-    private async Task DeleteLabel(Label label)
-    {
-        if (!await Ask($"Delete \u201C{label.Name}\u201D?", "Notes with this label are kept.", "Delete")) return;
-        if (!Try(() => Store.DeleteLabel(label))) return;
-        var here = _label == label.Id;
-        if (here) (_section, _label) = (Section.Notes, null);
-        BuildNav();
-        Refresh(afresh: here);
+        if (e.InvokedItemContainer == _newLabelItem) await EditLabel(null);
+        else if (Searching && _page == null && ReferenceEquals(e.InvokedItemContainer, Nav.SelectedItem)) Go(_section, _label); // Back to what it shows.
     }
 
     // ---- The list ----------------------------------------------------------------------------
@@ -394,12 +371,21 @@ public sealed partial class MainWindow : Window
         _ => !n.IsTrashed && n.LabelIds.Contains(_label!),
     };
 
+    private (Section, string?, string, string, NoteType) _looked;
     /// <summary>The notes to show, in order. The same rules as NeatlyViewModel.home on Android.</summary>
     private List<Note> Wanted()
     {
-        var type = Types.Items.IndexOf(Types.SelectedItem);
-        var found = Store.Notes.Where(n => InSection(n) && ((type is < 1 || n.IsChecklist == (type == 2)) && Store.Matches(n, Search.Text)
-            || n == _note && _rows.TryGetValue(n, out var row) && _shown.Contains(row))); // Don't pull the open note out from under the cursor.
+        // The open note stays while you change it, even if it no longer fits, but not when you look for something else.
+        var looking = (_section, _label, Search.Text.Trim(), FilterText, Type);
+        var place = looking == _looked ? _shown.FindIndex(r => r.Note == _note) : -1;
+        _looked = looking;
+        if (Searching)
+        {
+            var results = Store.Find(Search.Text, Filters);
+            if (place >= 0 && Belongs(_note!) && !results.Contains(_note!)) results.Insert(Math.Min(place, results.Count), _note!);
+            return results;
+        }
+        var found = Store.Notes.Where(n => InSection(n) && (SearchFilters.IsType(n, Type) || place >= 0 && n == _note));
         IEnumerable<Note> sorted = _section == Section.Trash ? found.OrderByDescending(n => n.TrashedAt)
             : _section == Section.Reminders ? found.OrderBy(n => n.ReminderAt)
             : SortBy == Sort.Edited ? found.OrderByDescending(n => n.UpdatedAt)
@@ -414,13 +400,14 @@ public sealed partial class MainWindow : Window
         if (_store == null) return;
         var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, width: _photoWidth), name => Store.Photos.Ratio(name))).ToList();
         foreach (var gone in _rows.Keys.Except(Store.Notes).ToList()) _rows.Remove(gone);
+        if (Picking && _picks.RemoveWhere(n => !wanted.Any(r => r.Note == n)) > 0) { Later(ShowPicks); }
         void Fill()
         {
             _refreshing = true;
             afresh |= NoteList.ItemsSource == null;
-            var pinned = _section is Section.Notes or Section.Label ? wanted.TakeWhile(r => r.Note.IsPinned).Count() : 0;
+            var pinned = !Searching && _section is Section.Notes or Section.Label ? wanted.TakeWhile(r => r.Note.IsPinned).Count() : 0;
             (_pinned.Count, _others.Count) = (pinned, wanted.Count - pinned);
-            _all = _section == Section.Reminders ? ByDay(wanted) : pinned == 0 ? [.. wanted] : pinned == wanted.Count ? [_pinned, .. wanted] : [_pinned, .. wanted[..pinned], _others, .. wanted[pinned..]];
+            _all = _section == Section.Reminders && !Searching ? ByDay(wanted) : pinned == 0 ? [.. wanted] : pinned == wanted.Count ? [_pinned, .. wanted] : [_pinned, .. wanted[..pinned], _others, .. wanted[pinned..]];
             _shown = wanted;
             if (afresh) (_cards, _room) = ([], Batch);
             if (_note != null && _all.FindIndex(c => c is NoteRow r && r.Note == _note) is var place && place < 400) _room = Math.Max(_room, place + 6); // Further down than that, finding it isn't worth the wait.
@@ -431,20 +418,23 @@ public sealed partial class MainWindow : Window
         }
         if (afresh || !wanted.SequenceEqual(_shown)) Glide(Fill); else Fill();
 
-        SectionTitle.Text = _section switch { Section.Reminders => "Reminders", Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "" };
+        ShowFilters();
+        SectionTitle.Text = Searching ? "Search" : _section switch { Section.Reminders => "Reminders", Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "" };
         ShowGreeting();
         ShowComingUp();
-        SectionNote.Text = _section == Section.Notes ? $"{DateTime.Now:dddd}, {DateTime.Now:M}" : wanted.Count == 1 ? "1 note" : $"{wanted.Count} notes";
-        TrashBanner.Visibility = _section == Section.Trash && wanted.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        SortButton.Visibility = _section is Section.Trash or Section.Reminders ? Visibility.Collapsed : Visibility.Visible;
+        SectionNote.Text = Searching ? wanted.Count == 1 ? "1 result" : $"{wanted.Count} results" : _section == Section.Notes ? $"{DateTime.Now:dddd}, {DateTime.Now:M}" : wanted.Count == 1 ? "1 note" : $"{wanted.Count} notes";
+        if (Picking) (SectionTitle.Text, SectionNote.Text) = ($"{_picks.Count} selected", "Click notes to add or remove them");
+        TrashBanner.Visibility = _section == Section.Trash && !Searching && !Picking && wanted.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SortButton.Visibility = Searching || _section is Section.Trash or Section.Reminders ? Visibility.Collapsed : Visibility.Visible;
         var wasEmpty = ListEmpty.Visibility == Visibility.Visible;
         ListEmpty.Visibility = wanted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (wanted.Count == 0 && !wasEmpty) Motion.Enter(ListEmpty, 16);
         (EmptyTitle.Text, EmptyText.Text) = Store.Notes.Count == 0 ? ("Write your first note", "It saves itself as you type.") : ("Nothing open", "Pick a note from the list, or start a new one.");
-        ListEmptyIcon.Glyph = Search.Text.Trim().Length > 0 ? "\uE721" : _section switch { Section.Reminders => "\uEA8F", Section.Archive => "\uE7B8", Section.Trash => "\uE74D", Section.Label => "\uE8EC", _ => "\uE70F" };
+        ListEmptyIcon.Glyph = Searching ? "\uE721" : _section switch { Section.Reminders => "\uEA8F", Section.Archive => "\uE7B8", Section.Trash => "\uE74D", Section.Label => "\uE8EC", _ => "\uE70F" };
         (ListEmptyTitle.Text, ListEmptyText.Text) =
-            Search.Text.Trim() is { Length: > 0 } q ? ("Nothing matches", $"No notes here contain \u201C{q}\u201D. Try a different word.")
-            : Types.Items.IndexOf(Types.SelectedItem) == 2 ? ("No lists yet", "Press Ctrl+Shift+N to start a checklist.")
+            Searching ? ("Nothing matches", Filters.IsActive ? "Try another word, or loosen the filters." : $"No notes contain \u201C{Search.Text.Trim()}\u201D. Try a different word.")
+            : Type == NoteType.Lists ? ("No lists yet", "Press Ctrl+Shift+N to start a checklist.")
+            : Type == NoteType.Photos ? ("No photos yet", "Drop a picture on an open note, or paste one into it.")
             : _section switch
             {
                 Section.Reminders => ("No reminders", "Open a note and use the bell to be reminded of it."),
@@ -455,11 +445,13 @@ public sealed partial class MainWindow : Window
             };
     }
 
+    private void Later(Action action) => DispatcherQueue.TryEnqueue(() => action());
+
     /// <summary>Puts as many cards in the list as there's room for. Only those are kept up to date, because there can be thousands more.</summary>
     private void Hold()
     {
         var held = _all.Take(_room).ToList();
-        foreach (var row in held.OfType<NoteRow>()) row.Update(Store, Dark);
+        foreach (var row in held.OfType<NoteRow>()) { row.Update(Store, Dark); row.Mark(Picking, _picks.Contains(row.Note)); }
         Arrange(_cards, held);
     }
 
@@ -529,41 +521,38 @@ public sealed partial class MainWindow : Window
         if (_settings.NoteBeside && _shown.Count > 0) Open(_shown[Math.Min(at, _shown.Count - 1)].Note); else Shut();
     }
 
-    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
-    {
-        if (_page != null && Search.Text.Length > 0) { ShowPage(null); BuildNav(); }
-        if (Search.Text.Length > 0) { CloseViewer(); GoBack(); }
-        Refresh();
-    }
-    private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
-    {
-        if (_shown.Count == 0) return;
-        if (_settings.NoteBeside && NoteList.SelectedItem == null) Open(_shown[0].Note);
-        NoteList.Focus(FocusState.Keyboard);
-    }
-
-    private void OnSearchKey(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Escape && Search.Text.Length > 0) Search.Text = "";
-        else if (e.Key == VirtualKey.Down && _shown.Count > 0) NoteList.Focus(FocusState.Keyboard);
-        else return;
-        e.Handled = true;
-    }
-    private void OnTypeChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) => Refresh();
-
     private void OnNoteSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (!_refreshing && NoteList.SelectedItem is NoteRow row) Open(row.Note);
+        if (_refreshing) return;
+        bool control = IsHeld(VirtualKey.Control), shift = IsHeld(VirtualKey.Shift);
+        // Clicking the open card with Ctrl takes the list's own selection off it.
+        var note = (NoteList.SelectedItem as NoteRow)?.Note ?? (control ? _note : null);
+        if (note == null) return;
+        if (control || shift) DispatcherQueue.TryEnqueue(() => PickWith(note, shift)); // The list can't change how it selects while it's selecting.
+        else Open(note);
     }
 
     /// <summary>The arrow keys go to the card that's next to this one on the screen, which isn't always the next in order.</summary>
     private void OnListArrow(object sender, KeyRoutedEventArgs e)
     {
         if (e.OriginalSource is not ListViewItem { Content: NoteRow } here || Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down)) return;
+        if (e.Key == VirtualKey.A && IsHeld(VirtualKey.Control)) { e.Handled = true; PickAll(); return; }
+        if (e.Key == VirtualKey.Space && (Picking || IsHeld(VirtualKey.Control)) && here.Content is NoteRow { Note: var under }) { e.Handled = true; PickWith(under, IsHeld(VirtualKey.Shift)); return; }
         if (e.Key is not (VirtualKey.Up or VirtualKey.Down or VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)) return;
         e.Handled = true;
         if (NextTo(here, e.Key) is not { Content: NoteRow row } next) return;
-        if (NoteList.SelectionMode == ListViewSelectionMode.Single) NoteList.SelectedItem = row;
+        if (IsHeld(VirtualKey.Shift))
+        {
+            var from = ((NoteRow)here.Content).Note;
+            if (!Picking) StartPicking(from);
+            if (!Picking) return;
+            if (!_picks.Contains(from)) Toggle(from);
+            PickWith(row.Note, range: true);
+            (NoteList.ContainerFromItem(row) as Control)?.Focus(FocusState.Keyboard);
+            ShowCard(row);
+            return;
+        }
+        if (NoteList.SelectionMode == ListViewSelectionMode.Single && !IsHeld(VirtualKey.Control)) NoteList.SelectedItem = row;
         next.Focus(FocusState.Keyboard);
         ShowCard(row);
     }
@@ -592,6 +581,7 @@ public sealed partial class MainWindow : Window
     private void OnListKey(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Delete) return;
+        if (Picking) { e.Handled = true; if (_picks.All(n => n.IsTrashed)) _ = DeletePicks(); else TrashPicks(); return; }
         if (_note == null)
         {
             if ((e.OriginalSource as ListViewItem)?.Content is not NoteRow { Note: var note }) return;
@@ -614,13 +604,16 @@ public sealed partial class MainWindow : Window
             i.Click += (_, _) => action();
             menu.Items.Add(i);
         }
-        if (note.IsTrashed)
+        if (_picks.Contains(note)) AddPickMenu(Add, () => menu.Items.Add(new MenuFlyoutSeparator()));
+        else if (note.IsTrashed)
         {
+            if (!Picking) Add("Select", "\uE762", () => StartPicking(note));
             Add("Restore", "\uE7A7", () => Untrash(note));
             Add("Delete forever", "\uE74D", () => _ = DeleteForever(note));
         }
         else
         {
+            if (!Picking) Add("Select", "\uE762", () => StartPicking(note));
             Add(note.IsPinned ? "Unpin" : "Pin", note.IsPinned ? "\uE77A" : "\uE718", () => SetPinned(note, !note.IsPinned));
             Add(note.IsArchived ? "Unarchive" : "Archive", "\uE7B8", () => SetArchived(note, !note.IsArchived));
             Add("Duplicate", "\uE8C8", () => Duplicate(note));
@@ -639,14 +632,20 @@ public sealed partial class MainWindow : Window
     private void OnNewNote(object sender, RoutedEventArgs e) => New(false);
     private void OnNewList(object sender, RoutedEventArgs e) => New(true);
 
-    internal void New(bool checklist)
+    internal void New(bool checklist) => New(label =>
+    {
+        var note = Store.Create(checklist, label);
+        if (_settings.NoteColour != "default") note.Color = _settings.NoteColour;
+        return note;
+    });
+
+    private void New(Func<string?, Note> make)
     {
         if (_dialogOpen || !Leave()) return;
         var remind = _section == Section.Reminders; // A new note there is one to be reminded of.
         if (_section is Section.Reminders or Section.Archive or Section.Trash) { _section = Section.Notes; BuildNav(); }
         Go(_section, _label);
-        var note = Store.Create(checklist, _label);
-        if (_settings.NoteColour != "default") note.Color = _settings.NoteColour;
+        var note = make(_label);
         Open(note);
         TitleBox.Focus(FocusState.Programmatic);
         if (remind) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (_note == note) RemindMe(note); });
@@ -664,7 +663,7 @@ public sealed partial class MainWindow : Window
 
     private bool Follow(Note note)
     {
-        if (note == _note && !InSection(note))
+        if (note == _note && !Belongs(note))
         {
             var at = Math.Max(0, _shown.ToList().FindIndex(r => r.Note == note));
             if (!Leave()) return false;
@@ -699,7 +698,7 @@ public sealed partial class MainWindow : Window
     {
         if (!Store.Notes.Contains(note) || !Try(() => Store.PutBack(note, pinned, archived))) return;
         Refresh();
-        if (InSection(note) && _settings.NoteBeside) Open(note);
+        if (Belongs(note) && _settings.NoteBeside) Open(note);
     }
 
     internal async Task DeleteForever(Note note)

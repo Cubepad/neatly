@@ -6,6 +6,9 @@ namespace Neatly.Core.Sync;
 
 public sealed record LocalItem(string Id, string Text, bool Checked, int Indent, long? Due);
 
+/// <summary>A label as it is on this device. Its colour and icon are null until they're chosen.</summary>
+public sealed record LocalLabel(string Name, string? Color, string? Icon, long CreatedAt, long ChangedAt);
+
 /// <summary>A note as an app stores and shows it, without any of the bookkeeping sync needs.</summary>
 public sealed record LocalNote
 {
@@ -169,15 +172,17 @@ public static partial class LocalChanges
     }
 
     /// <summary>The same for a label.</summary>
-    public static SyncDoc AbsorbLabel(SyncDoc? was, string id, string name, long createdAt, long changedAt, string me)
+    public static SyncDoc AbsorbLabel(SyncDoc? was, string id, LocalLabel label, string me)
     {
-        name = Clean(name);
-        if (was is { Gone: false } && was.Parts.Text("name") == name) return was;
+        // A colour or icon never chosen here isn't a change: another device may have chosen one.
+        var changed = ((IEnumerable<(string Key, string? Value)>)[("name", label.Name), ("color", label.Color), ("icon", label.Icon)])
+            .Where(p => p.Value != null).Select(p => (p.Key, Value: Clean(p.Value!))).Where(p => was?.Parts.TextOrNull(p.Key) != p.Value).ToList();
+        if (was is { Gone: false } && changed.Count == 0) return was;
         var doc = was?.Copy() ?? new SyncDoc { Id = id, Kind = SyncDoc.LabelKind };
-        var stamp = new Stamp(doc.NextTime(changedAt), me);
+        var stamp = new Stamp(doc.NextTime(label.ChangedAt), me);
         foreach (var k in was is { Gone: true } ? doc.Parts.Keys.ToList() : []) doc.Parts[k] = doc.Parts[k] with { Stamp = stamp };
-        doc.Parts["name"] = new(stamp, name);
-        doc.CreatedAt ??= createdAt;
+        foreach (var (k, v) in changed) doc.Parts[k] = new(stamp, v);
+        doc.CreatedAt ??= label.CreatedAt;
         return doc;
     }
 

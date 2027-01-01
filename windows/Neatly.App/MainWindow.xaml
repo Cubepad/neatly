@@ -49,9 +49,12 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeBrush}" />
                 <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
             </Style>
-            <DataTemplate x:Key="ChipTemplate" x:DataType="x:String">
-                <Border Background="{ThemeResource ChipBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="10,4">
-                    <TextBlock Text="{x:Bind}" Style="{StaticResource ChipText}" />
+            <DataTemplate x:Key="ChipTemplate" x:DataType="local:LabelChip">
+                <Border Background="{x:Bind Fill}" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="9,4,10,4">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="{x:Bind Glyph}" FontFamily="{x:Bind Font}" Foreground="{x:Bind Tint}" FontSize="12" Visibility="{x:Bind HasIcon}" AutomationProperties.AccessibilityView="Raw" />
+                        <TextBlock Text="{x:Bind Name}" Style="{StaticResource ChipText}" />
+                    </StackPanel>
                 </Border>
             </DataTemplate>
             <ItemsPanelTemplate x:Key="ChipPanel"><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
@@ -143,6 +146,13 @@
                             </Grid>
                             </StackPanel>
                         </Grid>
+                        <!-- While selecting several. The box covers the pin. -->
+                        <Border Grid.RowSpan="2" BorderBrush="{ThemeResource TealBrush}" BorderThickness="2" CornerRadius="{ThemeResource OverlayCornerRadius}" Margin="-1" IsHitTestVisible="False" Visibility="{x:Bind IsPicked, Mode=OneWay}" />
+                        <Border Grid.RowSpan="2" Width="24" Height="24" Margin="10" HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="{ThemeResource ControlCornerRadius}" Background="{ThemeResource CardBrush}" BorderBrush="{ThemeResource QuietBrush}" BorderThickness="{x:Bind BoxEdge, Mode=OneWay}" IsHitTestVisible="False" Visibility="{x:Bind HasBox, Mode=OneWay}">
+                            <Border Background="{ThemeResource TealBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Visibility="{x:Bind IsPicked, Mode=OneWay}">
+                                <FontIcon Glyph="&#xE73E;" FontSize="14" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                            </Border>
+                        </Border>
                     </Grid>
                 </Border>
             </DataTemplate>
@@ -215,8 +225,17 @@
                     <TextBlock Text="Neatly" Style="{StaticResource TitleText}" FontSize="17" VerticalAlignment="Center" />
                 </StackPanel>
             </TitleBar.LeftHeader>
-            <AutoSuggestBox x:Name="Search" PlaceholderText="Search notes, lists, labels" QueryIcon="Find" Width="380" VerticalAlignment="Center"
-                            TextChanged="OnSearch" QuerySubmitted="OnSearchSubmitted" PreviewKeyDown="OnSearchKey" AutomationProperties.Name="Search" />
+            <StackPanel x:Name="SearchRow" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <AutoSuggestBox x:Name="Search" PlaceholderText="Search notes, lists, labels" QueryIcon="Find" Width="380" VerticalAlignment="Center"
+                                TextChanged="OnSearch" QuerySubmitted="OnSearchSubmitted" PreviewKeyDown="OnSearchKey" AutomationProperties.Name="Search" />
+                <Grid>
+                    <Button x:Name="FilterButton" Style="{StaticResource SubtleButtonStyle}" Width="36" Height="32" Padding="0" ToolTipService.ToolTip="Search filters">
+                        <FontIcon Glyph="&#xE71C;" />
+                        <Button.Flyout><Flyout x:Name="FilterFlyout" Opening="OnFiltersOpening" Placement="BottomEdgeAlignedRight" /></Button.Flyout>
+                    </Button>
+                    <InfoBadge x:Name="FilterBadge" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-3,0" IsHitTestVisible="False" Visibility="Collapsed" />
+                </Grid>
+            </StackPanel>
         </TitleBar>
 
         <NavigationView x:Name="Nav" Grid.Row="1" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False" IsSettingsVisible="True"
@@ -269,11 +288,24 @@
                                     <MenuFlyoutItem Text="New checklist" KeyboardAcceleratorTextOverride="Ctrl+Shift+N" Click="OnNewList">
                                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="New from a template…" Click="OnNewFromTemplate">
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xF0E3;" /></MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
                                 </MenuFlyout>
                             </SplitButton.Flyout>
                         </SplitButton>
+                        <StackPanel x:Name="PickHead" Grid.Column="1" Orientation="Horizontal" Spacing="4" Height="48" Visibility="Collapsed">
+                            <Button Style="{StaticResource SubtleButtonStyle}" Width="40" Height="36" Padding="0" Click="OnPickAll" ToolTipService.ToolTip="Select all (Ctrl+A)" AutomationProperties.Name="Select all">
+                                <FontIcon Glyph="&#xE8B3;" />
+                            </Button>
+                            <Button Style="{StaticResource SubtleButtonStyle}" Width="40" Height="36" Padding="0" Click="OnStopPicking" ToolTipService.ToolTip="Done (Esc)" AutomationProperties.Name="Stop selecting">
+                                <FontIcon Glyph="&#xE711;" />
+                            </Button>
+                        </StackPanel>
                     </Grid>
-                    <Grid Grid.Row="1" Padding="0,14,12,8">
+                    <StackPanel x:Name="PickBar" Grid.Row="1" Orientation="Horizontal" Spacing="2" Margin="-7,0,0,0" Padding="0,14,0,8" Visibility="Collapsed" />
+                    <Grid x:Name="TypesRow" Grid.Row="1" Padding="0,14,12,8">
                         <SelectorBar x:Name="Types" SelectionChanged="OnTypeChanged" HorizontalAlignment="Left">
                             <SelectorBar.Resources>
                                 <Style TargetType="SelectorBarItem">
@@ -282,8 +314,9 @@
                                 </Style>
                             </SelectorBar.Resources>
                             <SelectorBarItem Text="All" IsSelected="True" />
-                            <SelectorBarItem Text="Notes"><SelectorBarItem.Icon><FontIcon Glyph="&#xE70B;" /></SelectorBarItem.Icon></SelectorBarItem>
-                            <SelectorBarItem Text="Lists"><SelectorBarItem.Icon><FontIcon Glyph="&#xE9D5;" /></SelectorBarItem.Icon></SelectorBarItem>
+                            <SelectorBarItem Text="Notes" />
+                            <SelectorBarItem Text="Lists" />
+                            <SelectorBarItem Text="Photos" />
                         </SelectorBar>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button x:Name="ViewButton" Style="{StaticResource SubtleButtonStyle}" Width="36" Height="32" Padding="0" ToolTipService.ToolTip="View" AutomationProperties.Name="View">
@@ -303,6 +336,15 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="TrashText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Button Grid.Column="1" Content="Empty trash" Click="OnEmptyTrash" VerticalAlignment="Center" />
+                    </Grid>
+                    <!-- What a search is narrowed to. -->
+                    <Grid x:Name="FilterBanner" Grid.Row="2" Padding="4,2,12,10" ColumnSpacing="8" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="FilterWords" Style="{StaticResource QuietText}" VerticalAlignment="Center" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="1" Content="Reset filters" Click="OnResetFilters" VerticalAlignment="Center" />
                     </Grid>
                     <!-- The next reminders, above all notes. -->
                     <StackPanel x:Name="ComingUp" Grid.Row="2" Padding="4,2,0,4" Spacing="8" Visibility="Collapsed">
@@ -422,8 +464,14 @@
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE75C;" /></AppBarButton.Icon>
                                 </AppBarButton>
                                 <AppBarSeparator x:Name="ListSeparator" />
+                                <AppBarButton x:Name="FindButton" Label="Find and replace" KeyboardAcceleratorTextOverride="Ctrl+H" Click="OnFind">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE721;" /></AppBarButton.Icon>
+                                </AppBarButton>
                                 <AppBarButton x:Name="DuplicateButton" Label="Duplicate" Click="OnDuplicate">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE8C8;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton x:Name="TemplateButton" Label="Save as a template" Click="OnSaveTemplate">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xF0E3;" /></AppBarButton.Icon>
                                 </AppBarButton>
                                 <AppBarButton x:Name="HistoryButton" Label="Version history" Click="OnHistory">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE81C;" /></AppBarButton.Icon>
@@ -477,6 +525,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <ScrollViewer x:Name="PhotoScroll" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
                             <StackPanel x:Name="PhotoStrip" Orientation="Horizontal" Spacing="8" Padding="0,0,0,12" />
@@ -500,12 +549,59 @@
                             <ProgressBar x:Name="ProgressLine" Maximum="1" VerticalAlignment="Center" AutomationProperties.Name="Items done" />
                             <TextBlock x:Name="ProgressText" Grid.Column="1" Style="{StaticResource BodyText}" FontWeight="SemiBold" Foreground="{ThemeResource TealBrush}" />
                         </Grid>
+                        <Border x:Name="FindBar" Grid.Row="3" Background="{ThemeResource CardBrush}" BorderBrush="{ThemeResource CardStrokeBrush}" BorderThickness="1" CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="6" Margin="-8,0,-8,8" KeyDown="OnFindBarKey" Visibility="Collapsed">
+                            <Border.Resources>
+                                <Thickness x:Key="TextControlBorderThemeThicknessFocused">1,1,1,2</Thickness>
+                            </Border.Resources>
+                            <Grid ColumnSpacing="4" RowSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <ToggleButton x:Name="ReplaceToggle" Width="32" Height="32" Padding="0" Click="OnReplaceToggle" ToolTipService.ToolTip="Replace (Ctrl+H)" AutomationProperties.Name="Replace">
+                                    <FontIcon Glyph="&#xE8AB;" FontSize="14" />
+                                </ToggleButton>
+                                <TextBox x:Name="FindBox" Grid.Column="1" PlaceholderText="Find in this note" TextChanged="OnFindTyped" AutomationProperties.Name="Find in this note" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+                                    <TextBlock x:Name="FindText" Style="{StaticResource SmallText}" MinWidth="58" HorizontalTextAlignment="Center" VerticalAlignment="Center" TextWrapping="NoWrap" AutomationProperties.LiveSetting="Polite" />
+                                    <Button x:Name="FindUp" Style="{StaticResource SubtleButtonStyle}" Width="32" Height="32" Padding="0" Click="OnFindPrevious" ToolTipService.ToolTip="Previous (Shift+Enter)" AutomationProperties.Name="Previous match"><FontIcon Glyph="&#xE70E;" FontSize="12" /></Button>
+                                    <Button x:Name="FindDown" Style="{StaticResource SubtleButtonStyle}" Width="32" Height="32" Padding="0" Click="OnFindNext" ToolTipService.ToolTip="Next (Enter)" AutomationProperties.Name="Next match"><FontIcon Glyph="&#xE70D;" FontSize="12" /></Button>
+                                    <Button Style="{StaticResource SubtleButtonStyle}" Width="32" Height="32" Padding="0" Click="OnCloseFind" ToolTipService.ToolTip="Close (Esc)" AutomationProperties.Name="Close find"><FontIcon Glyph="&#xE711;" FontSize="12" /></Button>
+                                </StackPanel>
+                                <Grid x:Name="ReplaceRow" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" ColumnSpacing="6" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ReplaceBox" PlaceholderText="Replace with" AutomationProperties.Name="Replace with" />
+                                    <Button x:Name="ReplaceOne" Grid.Column="1" Content="Replace" Click="OnReplaceOne" />
+                                    <Button x:Name="ReplaceEvery" Grid.Column="2" Content="All" Click="OnReplaceAll" ToolTipService.ToolTip="Replace all" AutomationProperties.Name="Replace all" />
+                                </Grid>
+                            </Grid>
+                        </Border>
                         <local:NoteEditor x:Name="Editor" Grid.Row="4" />
+                        <StackPanel x:Name="BackLinks" Grid.Row="5" Spacing="6" Padding="0,6,0,12" Visibility="Collapsed">
+                            <TextBlock Text="Linked from" Style="{StaticResource SmallText}" />
+                            <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="BackLinkRow" Orientation="Horizontal" Spacing="6" />
+                            </ScrollViewer>
+                        </StackPanel>
                         <!-- The handles sit in the margin, so the tick boxes line up with the title. -->
                         <ScrollViewer x:Name="ChecklistScroll" Grid.Row="4" Margin="-26,0,-12,0">
                             <StackPanel x:Name="Checklist" Padding="0,4,12,24" />
                         </ScrollViewer>
                     </Grid>
+                    <!-- Notes to link to, by the cursor. -->
+                    <Border x:Name="LinkList" Grid.RowSpan="4" HorizontalAlignment="Left" VerticalAlignment="Top" MinWidth="180" Padding="4" CornerRadius="{ThemeResource OverlayCornerRadius}" Background="{ThemeResource CardBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}" Translation="0,0,32" Visibility="Collapsed">
+                        <Border.Shadow><ThemeShadow /></Border.Shadow>
+                        <StackPanel x:Name="LinkStack" />
+                    </Border>
                     <Grid x:Name="Celebration" Grid.RowSpan="4" IsHitTestVisible="False" />
                 </Grid>
 

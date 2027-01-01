@@ -64,6 +64,7 @@ public sealed class Parts : SortedDictionary<string, Part>
     }
 
     public string Text(string key) => this[key].Value!.GetValue<string>();
+    public string? TextOrNull(string key) => TryGetValue(key, out var p) && p.Value is JsonValue v && v.TryGetValue(out string? s) ? s : null;
     public bool Flag(string key) => TryGetValue(key, out var p) && p.Value is JsonValue v && v.TryGetValue(out bool b) && b;
     public long? Number(string key) => TryGetValue(key, out var p) && p.Value is JsonValue v && v.TryGetValue(out long n) ? n : null;
 }

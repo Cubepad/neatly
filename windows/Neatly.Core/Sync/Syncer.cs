@@ -396,6 +396,8 @@ public sealed class Syncer
                 foreach (var (id, e) in _docs) if (e.Written) { e.Written = false; SaveDoc(id, e); }
             }
             Absorb();
+            // A colour can have arrived before this app knew what it was.
+            foreach (var l in _store.Labels.ToList()) if (_docs.GetValueOrDefault(l.Id)?.Doc is { Kind: SyncDoc.LabelKind, Gone: false } doc && Differs(doc, l)) ShowLabel(l.Id, report);
             var found = scan.Files;
             var labels = MergeAll(found.Where(f => f.Doc?.Kind == SyncDoc.LabelKind), scan, report);
             foreach (var id in labels) ShowLabel(id, report);
@@ -450,8 +452,8 @@ public sealed class Syncer
     {
         foreach (var l in _store.Labels.ToList())
         {
-            var (name, created, at) = NoteStore.Local(l);
-            Take(l.Id, SyncDoc.LabelKind, at, was => LocalChanges.AbsorbLabel(was, l.Id, name, created, at, _state.DeviceId));
+            var label = NoteStore.Local(l);
+            Take(l.Id, SyncDoc.LabelKind, label.ChangedAt, was => LocalChanges.AbsorbLabel(was, l.Id, label, _state.DeviceId));
         }
         foreach (var n in _store.Notes)
             // One that's being edited waits until it's been saved, and a blank one until there's something in it.
@@ -585,6 +587,9 @@ public sealed class Syncer
         }
     }
 
+    private static bool Differs(SyncDoc doc, Label label) => doc.Parts.Text("name") != label.Name
+        || doc.Parts.TextOrNull("color") is { Length: > 0 } c && c != label.Color || doc.Parts.TextOrNull("icon") is { Length: > 0 } i && i != label.Icon;
+
     private void ShowLabel(string id, SyncReport report)
     {
         var e = _docs[id];
@@ -594,8 +599,11 @@ public sealed class Syncer
             if (label != null) { _store.RemoveSyncedLabel(label, e.Doc.DeletedAt ?? _clock()); report.LabelsChanged = true; }
             return;
         }
-        var name = e.Doc.Parts.Text("name");
-        if (label?.Name != name) { label = _store.ApplySyncedLabel(id, name, e.Doc.CreatedAt ?? 0, e.Doc.Everything().Values.Max()); report.LabelsChanged = true; }
+        if (label == null || Differs(e.Doc, label))
+        {
+            label = _store.ApplySyncedLabel(id, new(e.Doc.Parts.Text("name"), e.Doc.Parts.TextOrNull("color"), e.Doc.Parts.TextOrNull("icon"), e.Doc.CreatedAt ?? 0, e.Doc.Everything().Values.Max()));
+            report.LabelsChanged = true;
+        }
         e.LocalAt = NoteStore.Local(label!).ChangedAt;
         SaveDoc(id, e);
     }

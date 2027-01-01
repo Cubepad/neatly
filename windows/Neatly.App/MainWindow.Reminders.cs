@@ -111,7 +111,7 @@ public sealed partial class MainWindow
     /// <summary>The next few reminders, above all notes. Ones that were missed leave after a day, but stay in Reminders.</summary>
     private void ShowComingUp()
     {
-        var show = _section == Section.Notes && Search.Text.Trim().Length == 0 && Types.Items.IndexOf(Types.SelectedItem) < 1;
+        var show = _section == Section.Notes && !Searching && Type == NoteType.All;
         var next = show ? Store.WithReminders.Where(n => n.ReminderAt > NoteStore.Now - 86_400_000).Take(8).ToList() : [];
         var coming = next.Select(n => (n.Id, Name(n), $"{Times.Here(n.ReminderAt!.Value):t}", n.ReminderAt < NoteStore.Now ? "Overdue" : Times.ReminderDay(n.ReminderAt.Value), Dark)).ToList();
         ComingUp.Visibility = coming.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

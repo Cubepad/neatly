@@ -53,7 +53,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     public string Done { get; private set; } = "";
     public double DoneShare { get; private set; }
     public IReadOnlyList<RowItem> Items { get; private set; } = [];
-    public IReadOnlyList<string> Labels { get; private set; } = [];
+    public IReadOnlyList<LabelChip> Labels { get; private set; } = [];
     public Visibility HasItems { get; private set; }
     public Visibility HasPreview { get; private set; }
     public Visibility Pinned { get; private set; }
@@ -69,8 +69,20 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     /// <summary>With nothing to write under it, the photo fills the card, with the same edge all round.</summary>
     public Visibility HasText { get; private set; }
     public Thickness PhotoEdge => new(6, 6, 6, HasText == Visibility.Visible ? 0 : 6);
-    public Visibility PinnedPhoto => HasText == Visibility.Visible ? Visibility.Collapsed : Pinned;
+    public Visibility PinnedPhoto => HasText == Visibility.Visible || HasBox == Visibility.Visible ? Visibility.Collapsed : Pinned;
     public Visibility HasMorePhotos => Note.Photos.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>While several notes are being selected, every card has a box to tick.</summary>
+    public Visibility HasBox { get; private set; } = Visibility.Collapsed;
+    public Visibility IsPicked { get; private set; } = Visibility.Collapsed;
+    public Thickness BoxEdge => new(IsPicked == Visibility.Visible ? 0 : 1.5);
+    internal void Mark(bool picking, bool picked)
+    {
+        var (box, tick) = (picking ? Visibility.Visible : Visibility.Collapsed, picked ? Visibility.Visible : Visibility.Collapsed);
+        if (box == HasBox && tick == IsPicked) return;
+        (HasBox, IsPicked) = (box, tick);
+        foreach (var p in (string[])[nameof(HasBox), nameof(IsPicked), nameof(BoxEdge), nameof(PinnedPhoto)]) PropertyChanged?.Invoke(this, new(p));
+    }
 
     private const int KeepPhotos = 60;
     private static readonly List<NoteRow> Loaded = [];
@@ -115,10 +127,10 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     public void ForgetPhoto() => _photoName = null;
 
     /// <summary>Screen readers read this out for the row.</summary>
-    public override string ToString() => string.Join(", ", ((IEnumerable<string>)[Title, Pinned == Visibility.Visible ? "pinned" : "", Reminder.Length > 0 ? "reminder " + Reminder : "", Preview, _left, _count, When, .. _labels]).Where(s => s.Length > 0));
+    public override string ToString() => string.Join(", ", ((IEnumerable<string>)[HasBox == Visibility.Collapsed ? "" : IsPicked == Visibility.Visible ? "Selected" : "Not selected", Title, Pinned == Visibility.Visible ? "pinned" : "", Reminder.Length > 0 ? "reminder " + Reminder : "", Preview, _left, _count, When, .. _labels.Select(l => l.Name)]).Where(s => s.Length > 0));
     private List<(string, bool Checked, int Indent, string Due, bool Late)> _items = [];
     private string _left = "", _count = "";
-    private List<string> _labels = [];
+    private List<LabelChip> _labels = [];
     private int _most;
 
     public void Update(NoteStore store, bool dark)
@@ -145,8 +157,8 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
         var shown = written.Where(i => !i.Checked).Concat(written.Where(i => i.Checked)).Take(Look.Items).Select(i => (Line(i.Text), i.Checked, i.Indent, i is { Checked: false, Due: { } d } ? Times.Due(d) : "", i is { Checked: false, Due: { } l } && Times.DaysUntil(l) < 0)).ToList();
         if (!shown.SequenceEqual(_items)) { _items = shown; Items = [.. shown.Select(i => new RowItem(i.Item1, i.Checked, i.Indent, i.Item4, i.Item5))]; }
 
-        var labels = Note.LabelIds.Select(l => store.LabelById(l)?.Name).OfType<string>().ToList();
-        if (!labels.SequenceEqual(_labels) || _most != Look.Labels) { (_labels, _most) = (labels, Look.Labels); Labels = labels.Count > _most ? [labels[0], $"+{labels.Count - 1}"] : [.. labels]; }
+        var labels = Note.LabelIds.Select(store.LabelById).OfType<Label>().Select(l => LabelChip.Of(l, dark)).ToList();
+        if (!labels.SequenceEqual(_labels) || _most != Look.Labels) { (_labels, _most) = (labels, Look.Labels); Labels = labels.Count > _most ? [labels[0], LabelChip.More(labels.Count - 1, dark)] : [.. labels]; }
         HasText = Note.Photos.Count > 0 && Note.Title.Trim().Length == 0 && body.Trim().Length == 0 && written.Count == 0 && labels.Count == 0 && !Note.IsTrashed && Note.ReminderAt == null ? Visibility.Collapsed : Visibility.Visible;
         HasPreview = Preview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Reminder = Note is { IsTrashed: false, ReminderAt: { } when } ? Times.Reminder(when) : "";

@@ -44,7 +44,7 @@ public sealed class SyncerTests : IDisposable
         public Note Only => Store.Notes.Single();
         public void Edit(Note n, Action<Note> change) { var was = NoteStore.Snapshot(n); change(n); Store.Close(n, was); }
         public string Look() => string.Join("\n", Store.Notes.Where(n => Store.IsStored(n.Id)).OrderBy(n => n.Id).Select(n => NoteStore.Local(n)).Select(n => string.Join("|", n.Title, n.Text, n.IsChecklist, n.Color, n.Pinned, n.Archived, n.Trashed, string.Join(",", n.Items), string.Join(",", n.Labels.Order()), string.Join(",", n.Photos))))
-            + "\n" + string.Join(",", Store.Labels.Select(l => l.Id + l.Name));
+            + "\n" + string.Join(",", Store.Labels.Select(l => l.Id + l.Name + l.Color + l.Icon));
     }
 
     private const string Password = "correct horse";
@@ -132,6 +132,26 @@ public sealed class SyncerTests : IDisposable
         Reopen(b);
         Assert.Equal(a.Look(), b.Look());
         Assert.Equal(0, b.Sync.Sync().Written);
+    }
+
+    [Fact]
+    public void LabelsKeepTheirLooks()
+    {
+        var (a, b) = Two();
+        static (string, string?, string?) Look(Pc p) { var l = Assert.Single(p.Store.Labels); return (l.Name, l.Color, l.Icon); }
+        a.Store.AddLabel("Home"); Settle(a, b);
+        Assert.Equal(("Home", null, null), Look(b));
+        // Different changes to one label both count, and only what was chosen is written.
+        a.Store.EditLabel(a.Store.Labels.Single(), "Home", "mint"); b.Store.EditLabel(b.Store.Labels.Single(), "House", icon: "home"); Settle(a, b);
+        Assert.Equal(("House", "mint", "home"), Look(a)); Assert.Equal(("House", "mint", "home"), Look(b));
+        // An app from before colours keeps one it's sent, even if the label is renamed there, and shows it once it's updated.
+        var id = b.Store.Labels.Single().Id;
+        b.Store.ForgetLooks(id); b.Store.EditLabel(b.Store.Labels.Single(), "Home"); Reopen(b);
+        Assert.Equal(("Home", null, null), Look(b));
+        Settle(a, b);
+        Assert.Equal(("Home", "mint", "home"), Look(a)); Assert.Equal(("Home", "mint", "home"), Look(b));
+        a.Store.EditLabel(a.Store.Labels.Single(), "Home", "default", "spaceship"); Settle(a, b);
+        Assert.Equal(("Home", "default", "spaceship"), Look(b));
     }
 
     [Fact]

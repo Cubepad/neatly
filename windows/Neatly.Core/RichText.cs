@@ -52,7 +52,7 @@ public static class RichText
         @"(?![a-z0-9\-@])(?::\d{2,5})?(?:/[^\s)<>\]]*)?)",
         Options | RegexOptions.IgnoreCase);
 
-    private static readonly Regex NoteLink = new(@"\[\[([^\[\]\n]{1,200})\]\]", Options);
+    internal static readonly Regex NoteLink = new(@"\[\[([^\[\]\n]{1,200})\]\]", Options);
     private static readonly Regex Numbered = new(@"^(\d{1,3})\. ", Options);
 
     public static string Marker(Fmt fmt) => fmt switch
@@ -138,10 +138,10 @@ public static class RichText
         }
     }
 
-    private static int LineStart(string t, int pos) => pos == 0 ? 0 : t.LastIndexOf('\n', pos - 1) + 1;
+    internal static int LineStart(string t, int pos) => pos == 0 ? 0 : t.LastIndexOf('\n', pos - 1) + 1;
 
     /// <summary>Last match of <paramref name="m"/> beginning at or before <paramref name="from"/> (Kotlin's lastIndexOf).</summary>
-    private static int LastStart(string t, string m, int from)
+    internal static int LastStart(string t, string m, int from)
     {
         for (var i = Math.Min(from, t.Length - m.Length); i >= 0; i--)
             if (string.CompareOrdinal(t, i, m, 0, m.Length) == 0) return i;

@@ -59,6 +59,7 @@ public sealed partial class MainWindow
         var columns = _settings.Cards switch { CardLayout.One => 1, CardLayout.Two => list >= 440 ? 2 : 1, _ => Math.Max(1, (int)(list / 260)) };
         var look = new CardLook(_settings.PreviewLines, _settings.PreviewLines, 2, columns > 1 ? 1 : 2);
         var changed = look != NoteRow.Look;
+        ShowTypeIcons(list >= 400); // With less there's only room for their names.
         // Photos are loaded just large enough for the cards, and again if those grow.
         var photo = (int)Math.Ceiling(list / columns * (Root.XamlRoot?.RasterizationScale ?? 1) / 200) * 200;
         if (photo > _photoWidth) { _photoWidth = photo; foreach (var row in _rows.Values) row.ForgetPhoto(); changed |= _rows.Count > 0; }
@@ -74,6 +75,14 @@ public sealed partial class MainWindow
         if (changed) ShowCard(NoteList.SelectedItem);
     }
 
+    private bool? _typeIcons;
+    private void ShowTypeIcons(bool on)
+    {
+        if (on == _typeIcons) return;
+        _typeIcons = on;
+        foreach (var (type, glyph) in Types.Items.Skip(1).Zip((string[])["\uE70B", "\uE9D5", "\uE91B"])) type.Icon = on ? new FontIcon { Glyph = glyph, FontSize = 16 } : null;
+    }
+
     /// <summary>Fits the bars around the open note to its width.</summary>
     private void OnPaperSized(object sender, SizeChangedEventArgs e)
     {
@@ -83,7 +92,7 @@ public sealed partial class MainWindow
         Page.Padding = new(side, 10, side, 0);
         NoteBar.Padding = new(side - (Reading ? 14 : 0), 10, width < 600 ? 6 : 14, 0);
         ToolRow.Margin = width < 600 ? new(8, 8, 8, 10) : new(16, 8, 16, 16);
-        var each = Math.Clamp(Math.Floor((width - 2 - 16 - 12 - 46) / 13), 32, 40);
+        var each = Math.Clamp(Math.Floor((width - 2 - 16 - 12 - 46) / 14), 30, 40);
         if (Tools.PrimaryCommands.OfType<ButtonBase>().FirstOrDefault()?.Width == each) return;
         foreach (var b in Tools.PrimaryCommands.OfType<ButtonBase>()) b.Width = each;
         FitTools();
@@ -123,12 +132,18 @@ public sealed partial class MainWindow
     private void UseList()
     {
         _refreshing = true;
-        NoteList.SelectionMode = _settings.NoteBeside ? ListViewSelectionMode.Single : ListViewSelectionMode.None;
-        NoteList.IsItemClickEnabled = !_settings.NoteBeside;
+        NoteList.SelectionMode = _settings.NoteBeside && !Picking ? ListViewSelectionMode.Single : ListViewSelectionMode.None;
+        NoteList.IsItemClickEnabled = !_settings.NoteBeside || Picking;
         _refreshing = false;
     }
 
-    private void OnNoteClicked(object sender, ItemClickEventArgs e) { if (!_settings.NoteBeside && e.ClickedItem is NoteRow row) Open(row.Note); }
+    private void OnNoteClicked(object sender, ItemClickEventArgs e) 
+    {
+        if (e.ClickedItem is not NoteRow { Note: var note }) return;
+        bool control = IsHeld(VirtualKey.Control), shift = IsHeld(VirtualKey.Shift);
+        if (Picking || control || shift) Later(() => PickWith(note, shift));
+        else if (!_settings.NoteBeside) Open(note);
+    }
 
     /// <summary>Closes the note that's covering the list.</summary>
     internal void GoBack()
@@ -241,6 +256,6 @@ public sealed partial class MainWindow
 
     internal void ShowGreeting()
     {
-        if (_section == Section.Notes) SectionTitle.Text = Times.Greeting + (_settings.UserName is { Length: > 0 } name ? ", " + name : "");
+        if (_section == Section.Notes && !Searching) SectionTitle.Text = Times.Greeting + (_settings.UserName is { Length: > 0 } name ? ", " + name : "");
     }
 }

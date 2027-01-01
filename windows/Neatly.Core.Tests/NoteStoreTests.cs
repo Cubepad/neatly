@@ -348,9 +348,9 @@ public sealed class NoteStoreTests : IDisposable
             var work = s.AddLabel(" Work "); id = work.Id;
             Assert.Same(work, s.AddLabel("work"));
             var home = s.AddLabel("Home");
-            Assert.False(s.RenameLabel(home, "WORK"));
-            Assert.True(s.RenameLabel(work, "work"));
-            Assert.True(s.RenameLabel(home, "House"));
+            Assert.False(s.EditLabel(home, "WORK"));
+            Assert.True(s.EditLabel(work, "work"));
+            Assert.True(s.EditLabel(home, "House"));
             var n = Write(s, "N"); s.SetLabel(n, work.Id, true); s.SetLabel(n, work.Id, true); s.SetLabel(n, home.Id, true);
             Assert.Equal([work.Id, home.Id], n.LabelIds);
             s.DeleteLabel(home);

@@ -56,10 +56,87 @@ internal static class WindowCheck
         try
         {
             var first = window;
-            if (part is not ("large" or "reminders")) await Everyday(); else { window = Start(); e = window.TextEditor; }
-            if (part is not ("large" or "everyday")) await Reminders();
-            if (part is not ("everyday" or "reminders")) await Large();
+            if (part is not ("large" or "reminders" or "finding")) await Everyday(); else { window = Start(); e = window.TextEditor; }
+            if (part is not ("large" or "everyday" or "finding")) await Reminders();
+            if (part is not ("everyday" or "reminders" or "large")) await FindingThings();
+            if (part is not ("everyday" or "reminders" or "finding")) await Large();
             window.RequestClose(); first.RequestClose(); // The app ends with its last window, so that one stays until now.
+
+            async Task FindingThings()
+            {
+                if (window != first) window.RequestClose(); window = Start(); e = window.TextEditor; await Task.Delay(300);
+                var store = window.Notes!;
+                string Cards() => string.Join(", ", window.Cards.Select(c => c is RowGroup g ? "[" + g + "]" : ((NoteRow)c).Title));
+                string States() => string.Join(" ", store.Notes.OrderBy(n => n.CreatedAt).Select(n => n.Title + (n.IsPinned ? "+" : "") + (n.IsArchived ? "=" : "") + (n.IsTrashed ? "-" : "")));
+                Note Make(string title, string text, bool list = false)
+                {
+                    var n = store.Create(list); n.Title = title; if (list) n.Items[0].Text = text; else n.Content = text; store.Save(n); Thread.Sleep(3); return n;
+                }
+
+                // Searching with filters.
+                var home = store.AddLabel("Home", "mint", "home"); var work = store.AddLabel("Work");
+                Note a = Make("A", "milk"), b = Make("B", "milk [[A]]"), c = Make("C", "milk", true), d = Make("D", "https://x.org milk"), old = Make("E", "milk");
+                store.SetLabel(a, home.Id, true); store.SetLabel(b, work.Id, true); store.SetColor(b, "sky"); store.SetPinned(c, true); store.SetArchived(d, true); store.Trash(old);
+                window.BuildNav(); window.SaveNow(); window.Open(a); await Settle();
+                Check("labels have their icon on cards", ("Home", "\uE80F"), (window.Rows.Single(r => r.Note == a).Labels[0].Name, window.Rows.Single(r => r.Note == a).Labels[0].Glyph));
+                window.SearchBox.Text = "milk"; await Task.Delay(300);
+                Check("a search looks in the archive too, but not the trash", ("D, C, B, A", "Search", a), (Cards(), window.Heading, window.OpenNote));
+                window.Narrow(new() { Labels = new HashSet<string> { home.Id, work.Id } }, null); Check("filters narrow it", ("B, A", "Home or Work"), (Cards(), window.FilterText));
+                window.Narrow(new() { Labels = new HashSet<string> { home.Id, work.Id }, Colors = new HashSet<string> { "sky" } }, null); Check("more of them narrow it further", "B", Cards());
+                window.Narrow(new() { Links = true }, null); window.SearchBox.Text = ""; await Task.Delay(300); Check("filters work without words", "D", Cards());
+                window.Narrow(new(), SearchScope.Trash); Check("the trash can be looked through", ("E", "In the trash"), (Cards(), window.FilterText));
+                window.GoHome(); await Settle(); Check("leaving the search clears it", ("[Pinned, 1], C, [Everything else, 2], B, A", "", false), (Cards(), window.FilterText, window.Filters.IsActive));
+
+                // Several notes at once.
+                window.PickWith(b, false); await Settle();
+                Check("selecting starts with the open note", ("B A", "2 selected", a), (string.Join(" ", window.Picks.Select(n => n.Title)), window.Heading, window.OpenNote));
+                window.PickWith(c, true); Check("a range can be selected", 3, window.Picks.Count);
+                window.PickWith(c, false); window.ArchivePicks(); await Settle();
+                Check("they're archived together", ("A= B= C+ D= E-", "C", "2 notes archived", false, c), (States(), Cards().Replace("[Pinned, 1], ", ""), window.Said, window.Picking, window.OpenNote));
+                window.UndoLast(); await Settle(); Check("and come back together", ("A B C+ D= E-", a), (States(), window.OpenNote));
+                window.PickAll(); window.PinPicks(); await Settle(); Check("pinning pins them all if any isn't", "A+ B+ C+ D= E-", States());
+                window.PickAll(); window.PinPicks(); window.PickAll(); window.ColourPicks("rose"); await Settle(); Check("colour", ("A B C D= E-", "rose rose rose"), (States(), $"{a.Color} {b.Color} {c.Color}"));
+                window.Open(a); e.Box.Focus(FocusState.Programmatic); await At(4, 4); await Type(" now");
+                window.StartPicking(a); window.PickWith(c, false); window.TrashPicks(); await Settle();
+                Check("trash takes them, and keeps what was just typed", ("A- B C- D= E-", "milk now", b), (States(), a.Content, window.OpenNote)); window.UndoLast(); await Settle();
+                window.New(false); await Settle(); window.PickAll(); await Settle(); Check("an empty new note isn't selected", ("C B A", (Note?)null), (string.Join(" ", window.Picks.Select(n => n.Title).OrderDescending()), window.OpenNote)); window.StopPicking();
+
+                window.Open(a); window.StartPicking(a); window.PickWith(b, false); window.MergePicks(); await Settle();
+                var merged = window.OpenNote!;
+                Check("merging opens the new note", ("A- B- C D= E- A", "milk now\n\n## B\nmilk [[A]]", "2 notes merged."), (States(), merged.Content, window.Said)); Check("with every label", 2, merged.LabelIds.Count);
+                window.UndoLast(); await Settle(); Check("which can be undone", ("A B C D= E-", false), (States(), store.Notes.Contains(merged)));
+                window.StartPicking(c); window.ShowSettings(true); Check("going somewhere else stops selecting", false, window.Picking); window.ShowSettings(false);
+
+                // Links.
+                var trip = Make("Trip to Lisbon", "pack"); Make("Train times", "9:40", true); window.BuildNav(); window.SaveNow(); window.GoHome(); window.Open(a); await Settle();
+                e.Box.Focus(FocusState.Programmatic); await At(8, 8); await Type(", see [["); await Settle();
+                Check("typing a link suggests notes, the last edited first", "Train times|Trip to Lisbon|D|C|B", window.LinkRows);
+                await Type("tr"); Check("and fewer as you go on", "Train times|Trip to Lisbon", window.LinkRows);
+                e.First!(VirtualKey.Down); e.First!(VirtualKey.Enter); await Settle();
+                Check("Enter finishes the link", ("milk now, see [[Trip to Lisbon]]", ""), (e.Text, window.LinkRows));
+                await Type(" ok"); await At(20, 20); Check("in a finished link, it can be opened", "Open \u201CTrip to Lisbon\u201D", window.LinkRows);
+                e.Press(VirtualKey.Enter, ctrl: true); await Settle(); Check("Ctrl+Enter opens it", (trip, "A"), (window.OpenNote, window.LinkedFrom));
+                window.OpenLinked("trip to lisbon"); Check("a note doesn't open itself", trip, window.OpenNote);
+                window.OpenLinked("Hotel"); await Settle(); Check("a link to nothing makes the note", ("Hotel", "Created \u201CHotel\u201D", true), (window.OpenNote!.Title, window.Said, store.Notes.Any(n => n.Title == "Hotel")));
+                window.OpenLinked("D"); await Settle(); Check("a link can lead to the archive", (d, "Opening an archived note", "Archive"), (window.OpenNote, window.Said, window.Heading));
+                window.GoHome(); window.Open(trip); await Settle(); e.Box.Focus(FocusState.Programmatic); await At(0, 4); e.Press(VirtualKey.K, ctrl: true); await Settle(); Check("Ctrl+K makes a link of what's selected", "[[pack]]", e.Text);
+                await At(8, 8); await Type(" [[a"); e.First!(VirtualKey.Escape); await Type("x"); Check("Esc puts the suggestions away", ("", false), (window.LinkRows, e.First!(VirtualKey.Enter)));
+
+                // Find and replace.
+                e.Box.Focus(FocusState.Programmatic); e.Put(new("Oat and **oat** and\nOATS, coat", 0)); await Settle(); window.OpenFind(true); window.FindWords.Text = "oat"; await Task.Delay(200);
+                Check("find counts every match", "1 of 4", window.FindCount);
+                window.StepFound(1); Check("next", "2 of 4", window.FindCount); window.StepFound(-1); window.StepFound(-1); Check("previous goes round", "4 of 4", window.FindCount); window.StepFound(1); window.StepFound(1);
+                window.ReplaceWords.Text = "rye"; window.ReplaceFound(); await Settle(); Check("replacing one goes on to the next", ("Oat and **rye** and\nOATS, coat", "2 of 3"), (e.Text, window.FindCount));
+                window.ReplaceAllFound(); await Settle(); Check("replacing all", ("rye and **rye** and\nryeS, crye", "No matches", "Replaced 3 matches"), (e.Text, window.FindCount, window.Said));
+                e.Undo(); await Settle(); Check("one undo brings them all back", ("Oat and **rye** and\nOATS, coat", "1 of 3"), (e.Text, window.FindCount));
+                window.StepFound(1); window.CloseFind(); await Settle(); Check("closing selects what was found", ("OATS"[..3], "Oat and **rye** and\nOATS, coat"), (e.Box.Document.Selection.Text, e.Text));
+                window.SaveNow(); Check("none of that marks the text", "Oat and **rye** and\nOATS, coat", trip.Content);
+
+                // Templates.
+                window.KeepTemplate(window.OpenNote!, "Mine"); Check("a note can be kept as a template", ("Mine", true), (store.Templates.Single().Name, window.Said.StartsWith("Saved as a template")));
+                window.New(store.Templates[0]); await Settle(); Check("and started from", ("Trip to Lisbon", false, trip.Content), (window.OpenNote!.Title, window.OpenNote == trip, e.Text));
+                window.New(Template.BuiltIn.First(t => t.Name == "Packing list")); await Settle(); window.SaveNow(); Check("so can Neatly's", ("Packing", 6, "orchid"), (window.OpenNote!.Title, window.OpenNote.Items.Count, window.OpenNote.Color));
+            }
 
             async Task Reminders()
             {
@@ -225,7 +302,10 @@ internal static class WindowCheck
                 window.SearchBox.Text = "OAT"; await Task.Delay(300);
                 Check("search", "Groceries", Rows());
                 window.SearchBox.Text = "nothing has this"; await Task.Delay(300);
-                Check("searching doesn't close the open note", (mine, "Groceries"), (window.OpenNote, Rows()));
+                Check("searching doesn't close the open note, or leave it in the list", (mine, ""), (window.OpenNote, Rows()));
+                window.SearchBox.Text = "oat"; await Task.Delay(300); e.Box.Focus(FocusState.Programmatic); await At(0, 3); await Type("rye"); window.SaveNow();
+                Check("a note you're changing stays in the list", ("rye milk", "Groceries"), (mine.Content, Rows()));
+                await At(0, 3); await Type("oat"); window.SaveNow();
                 window.SearchBox.Text = ""; await Task.Delay(300);
                 Check("clearing the search shows everything", "New title|Groceries|Packing", Rows());
 

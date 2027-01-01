@@ -113,7 +113,7 @@ public sealed partial class MergeTests
                 var sync = Syncer.Start(s, new DiskFolder(folder), FolderPassword, "Sample PC", "1.0");
                 var trip = s.Create(); trip.Title = "Trip 😀"; trip.Content = "**Lisbon**\n日本語 \"quotes\" \\ / <b>"; s.Save(trip); s.SetColor(trip, "mint"); s.SetPinned(trip, true);
                 var list = s.Create(checklist: true); list.Title = "Shopping"; list.Items[0].Text = "Milk"; list.Items[0].Checked = true; list.InsertItem(1, 1).Text = "Oat milk"; list.InsertItem(2).Text = "Bread"; s.Save(list);
-                s.SetLabel(list, s.AddLabel("Home").Id, true);
+                s.SetLabel(list, s.AddLabel("Home", "mint", "home").Id, true);
                 var gone = s.Create(); gone.Title = "Deleted"; s.Save(gone); s.DeleteForever([gone]);
                 sync.Sync();
             }
@@ -127,7 +127,8 @@ public sealed partial class MergeTests
             var t = store.Notes.Single(n => n.Title != "Shopping"); var l = store.Notes.Single(n => n.Title == "Shopping");
             Assert.Equal(("**Lisbon**\n日本語 \"quotes\" \\ / <b>", "mint", true), (t.Content, t.Color, t.IsPinned));
             Assert.Equal([("Milk", true, 0), ("Oat milk", false, 1), ("Bread", false, 0)], l.Items.Select(i => (i.Text, i.Checked, i.Indent)));
-            Assert.Equal("Home", store.LabelById(l.LabelIds.Single())!.Name);
+            var home = store.LabelById(l.LabelIds.Single())!;
+            Assert.Equal(("Home", "mint", "home"), (home.Name, home.Color, home.Icon));
         }
         finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
     }

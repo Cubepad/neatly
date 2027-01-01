@@ -131,7 +131,7 @@ public sealed partial class NoteStore : IDisposable
 
     private void Load()
     {
-        using var all = Command("SELECT kind, id, data FROM items WHERE kind IN ('note', 'label', 'deleted', 'reminder')");
+        using var all = Command("SELECT kind, id, data FROM items WHERE kind IN ('note', 'label', 'deleted', 'reminder', 'template')");
         using var r = all.ExecuteReader();
         while (r.Read())
         {
@@ -143,6 +143,7 @@ public sealed partial class NoteStore : IDisposable
             {
                 case NoteKind: _notes[id] = new(json); _stored.Add(id); break;
                 case LabelKind: _labels[id] = new(json); break;
+                case TemplateKind: _templates[id] = json; break;
                 case ReminderKind: _waiting[id] = new(Note.Long(json, "at"), Note.Long(json, "again")); break;
                 case DeletedKind: _deleted[id] = (Note.Str(json, "kind"), Note.Long(json, "deletedAt") ?? 0); break;
             }
@@ -161,15 +162,20 @@ public sealed partial class NoteStore : IDisposable
     /// <summary>A new note. It isn't written to disk until it has something in it.</summary>
     public Note Create(bool checklist = false, string? labelId = null)
     {
-        var now = Now;
-        var note = new Note(new JsonObject
-        {
-            ["syncId"] = SyncId.New(), ["title"] = "", ["content"] = "", ["isChecklist"] = checklist, ["items"] = new JsonArray(), ["color"] = "default",
-            ["labels"] = labelId == null ? new JsonArray() : new JsonArray(labelId), ["pinned"] = false, ["pinOrder"] = 0L, ["archived"] = false,
-            ["trashed"] = false, ["trashedAt"] = null, ["reminderAt"] = null, ["repeat"] = "none", ["createdAt"] = now, ["updatedAt"] = now,
-        });
+        var note = new Note(NewNote(checklist, labelId != null ? [labelId] : []));
         if (checklist) note.InsertItem(0);
         return _notes[note.Id] = note;
+    }
+
+    private static JsonObject NewNote(bool checklist, IEnumerable<string> labels)
+    {
+        var now = Now;
+        return new()
+        {
+            ["syncId"] = SyncId.New(), ["title"] = "", ["content"] = "", ["isChecklist"] = checklist, ["items"] = new JsonArray(), ["color"] = "default",
+            ["labels"] = new JsonArray([.. labels.Select(l => (JsonNode)l)]), ["pinned"] = false, ["pinOrder"] = 0L, ["archived"] = false,
+            ["trashed"] = false, ["trashedAt"] = null, ["reminderAt"] = null, ["repeat"] = "none", ["createdAt"] = now, ["updatedAt"] = now,
+        };
     }
 
     /// <summary>Writes a note if it has changed.</summary>
@@ -318,12 +324,14 @@ public sealed partial class NoteStore : IDisposable
     public Label? LabelById(string id) => _labels.GetValueOrDefault(id);
 
     /// <summary>The label with this name, made if there isn't one.</summary>
-    public Label AddLabel(string name) => FindLabel(name) ?? NewLabel(name.Trim(), null);
+    public Label AddLabel(string name, string? color = null, string? icon = null) => FindLabel(name) ?? NewLabel(name.Trim(), null, color, icon);
 
-    private Label NewLabel(string name, string? syncId)
+    private Label NewLabel(string name, string? syncId, string? color, string? icon)
     {
         var id = syncId != null && !_labels.ContainsKey(syncId) ? syncId : SyncId.New();
         var label = new Label(new JsonObject { ["syncId"] = id, ["name"] = name, ["createdAt"] = Now });
+        if (color is { Length: > 0 }) label.Color = color;
+        if (icon is { Length: > 0 }) label.Icon = icon;
         SaveLabel(label);
         return _labels[id] = label;
     }
@@ -335,11 +343,15 @@ public sealed partial class NoteStore : IDisposable
         Changed?.Invoke();
     }
 
-    /// <summary>False if another label already has that name.</summary>
-    public bool RenameLabel(Label label, string name)
+    /// <summary>Changes a label's name, and its colour and icon if given. False if another label already has that name.</summary>
+    public bool EditLabel(Label label, string name, string? color = null, string? icon = null)
     {
         if (FindLabel(name) is { } other && other != label) return false;
-        label.Name = name.Trim();
+        name = name.Trim();
+        if (name == label.Name && (color ?? label.Color) == label.Color && (icon ?? label.Icon) == label.Icon) return true;
+        label.Name = name;
+        if (color != null) label.Color = color;
+        if (icon != null) label.Icon = icon;
         SaveLabel(label);
         return true;
     }
@@ -384,7 +396,7 @@ public sealed partial class NoteStore : IDisposable
                 {
                     if (Note.Long(o, "id") is not { } number || Note.Str(o, "name") is not { Length: > 0 } name) continue;
                     var id = SyncId.Clean(Note.Str(o, "syncId"));
-                    numbers[number] = ((id != null ? LabelById(id) : null) ?? FindLabel(name) ?? NewLabel(name, id)).Id;
+                    numbers[number] = ((id != null ? LabelById(id) : null) ?? FindLabel(name) ?? NewLabel(name, id, Note.Str(o, "color"), Note.Str(o, "icon"))).Id;
                 }
                 var known = _notes.Values.Select(n => n.Fingerprint).ToHashSet();
                 foreach (var source in backup.Notes)
@@ -430,7 +442,13 @@ public sealed partial class NoteStore : IDisposable
         return new(new JsonObject
         {
             ["app"] = "neatly", ["version"] = 1, ["exportedAt"] = Now,
-            ["labels"] = new JsonArray([.. Labels.Select(l => new JsonObject { ["id"] = numbers[l.Id], ["syncId"] = l.Id, ["name"] = l.Name })]),
+            ["labels"] = new JsonArray([.. Labels.Select(l =>
+            {
+                var json = new JsonObject { ["id"] = numbers[l.Id], ["syncId"] = l.Id, ["name"] = l.Name };
+                if (l.Color != null) json["color"] = l.Color;
+                if (l.Icon != null) json["icon"] = l.Icon;
+                return json;
+            })]),
             ["notes"] = new JsonArray([.. _notes.Values.Where(n => !n.IsBlank).OrderBy(n => n.CreatedAt).Select(n =>
             {
                 var json = (JsonObject)n.Json.DeepClone();
@@ -490,6 +508,7 @@ public sealed partial class NoteStore : IDisposable
     }
 
     internal void Raw(string sql) => Run(sql); // For tests.
+    internal void ForgetLooks(string label) { _labels[label].Json.Remove("color"); _labels[label].Json.Remove("icon"); } // For tests: as an older app would have it.
 
     private void Put(string kind, string id, JsonObject json) =>
         Run("INSERT OR REPLACE INTO items (kind, id, data) VALUES ($kind, $id, $data)", ("$kind", kind), ("$id", id), ("$data", Seal(json, $"{kind}/{id}")));

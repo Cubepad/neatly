@@ -30,7 +30,7 @@ public sealed partial class MainWindow
             foreach (var (key, (card, at)) in Places().OrderBy(p => p.Value.At.Y).ThenBy(p => p.Value.At.X))
             {
                 Canvas.SetZIndex(card, key is NoteRow r && r.Note == (_lead ?? _note) ? 1 : 0);
-                if (!before.TryGetValue(key, out var was)) Motion.Enter(card, 18, after: Search.Text.Length > 0 ? 0 : 24 * Math.Min(arriving++, 9));
+                if (!before.TryGetValue(key, out var was)) Motion.Enter(card, 18, after: Searching ? 0 : 24 * Math.Min(arriving++, 9));
                 else if (Math.Abs(was.At.X - at.X) + Math.Abs(was.At.Y - at.Y) > 1) Motion.Glide(card, was.At.X - at.X, was.At.Y - at.Y);
             }
         }

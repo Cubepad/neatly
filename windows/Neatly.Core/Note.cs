@@ -268,6 +268,10 @@ public sealed class Label(JsonObject json)
     internal JsonObject Json => json;
     public string Id => Note.Str(json, "syncId");
     public string Name { get => Note.Str(json, "name"); internal set => json["name"] = value; }
+    /// <summary>One of the note colours. Null until one is chosen, which isn't the same as choosing none: see spec/sync.md.</summary>
+    public string? Color { get => Note.Str(json, "color") is { Length: > 0 } c ? c : null; internal set => json["color"] = value; }
+    /// <summary>One of <see cref="LabelIcons"/>. Null until one is chosen.</summary>
+    public string? Icon { get => Note.Str(json, "icon") is { Length: > 0 } i ? i : null; internal set => json["icon"] = value; }
 }
 
 /// <summary>What a note said before an edit.</summary>

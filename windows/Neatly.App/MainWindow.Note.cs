@@ -29,6 +29,7 @@ public sealed partial class MainWindow
         if (note == _note) return;
         var (left, had) = (PlaceOf(_note), _note != null);
         if (!Leave()) { Refresh(); return; }
+        CloseFind(stay: false); HideLinks();
         var card = _settings.NoteBeside || !ListShown || _page != null ? null : CardPlace(note);
         var hadTools = ToolRow.Visibility == Visibility.Visible;
         _loading = true;
@@ -113,8 +114,9 @@ public sealed partial class MainWindow
         ToolRow.Visibility = text && !note.IsTrashed ? Visibility.Visible : Visibility.Collapsed;
         ChecklistScroll.Visibility = text ? Visibility.Collapsed : Visibility.Visible;
         if (text) { if (Editor.Text != note.Content || Editor.Box.IsReadOnly != note.IsTrashed) Editor.Load(note.Content, note.IsTrashed, Editor.Cursor); }
-        else BuildChecklist(note);
+        else { CloseFind(stay: false); BuildChecklist(note); }
         _loading = false;
+        ShowFound();
         ShowState();
     }
 
@@ -142,6 +144,7 @@ public sealed partial class MainWindow
         _saveTimer.Stop();
         if (_note != null && Store.Notes.Contains(_note) && !Leave()) return;
         (_note, _opened) = (null, null);
+        CloseFind(stay: false); HideLinks();
         if (_settings.NoteBeside || !Motion.On) Clear(); else _ = ClearLater();
         LayOut();
 
@@ -184,21 +187,23 @@ public sealed partial class MainWindow
             if (b is AppBarButton a) a.Label = name; else if (b is AppBarToggleButton t) t.Label = name;
             ToolTipService.SetToolTip((DependencyObject)b, name);
         }
-        foreach (var e in (UIElement[])[PinButton, RemindButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton]) Show(e, !n.IsTrashed);
+        foreach (var e in (UIElement[])[PinButton, RemindButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton, TemplateButton]) Show(e, !n.IsTrashed);
         Show(RestoreButton, n.IsTrashed);
+        Show(FindButton, !n.IsChecklist);
         foreach (var e in (UIElement[])[SortItemsButton, UntickButton, ClearButton, ListSeparator]) Show(e, n.IsChecklist && !n.IsTrashed);
         Actions.OverflowButtonVisibility = n.IsTrashed ? CommandBarOverflowButtonVisibility.Collapsed : CommandBarOverflowButtonVisibility.Auto;
         PinButton.IsChecked = n.IsPinned;
         Name(PinButton, n.IsPinned ? "Unpin" : "Pin");
         Name(ArchiveButton, n.IsArchived ? "Unarchive" : "Archive");
         Name(DeleteButton, n.IsTrashed ? "Delete forever" : "Move to trash");
-        var labels = n.LabelIds.Select(l => Store.LabelById(l)?.Name).OfType<string>().ToList();
-        NoteLabels.ItemsSource = labels;
+        var labels = n.LabelIds.Select(Store.LabelById).OfType<Label>().Select(l => LabelChip.Of(l, Dark)).ToList();
+        if (NoteLabels.ItemsSource is not List<LabelChip> was || !was.SequenceEqual(labels)) NoteLabels.ItemsSource = labels;
         ShowReminder(n);
         Show(NoteLabels, labels.Count > 0);
         Show(NoteMarks, labels.Count > 0 || n.ReminderAt != null);
         ShowProgress();
         ShowStatus(n);
+        ShowBackLinks(n);
         Tint(blend);
     }
 
@@ -248,48 +253,47 @@ public sealed partial class MainWindow
     private void OnColorsOpening(object? sender, object e)
     {
         if (_note is not { } note) return;
-        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, MaximumRowsOrColumns = 5, ItemWidth = 44, ItemHeight = 44 };
-        foreach (var (key, name, _, _) in Palette.Colors)
-        {
-            var on = note.Color == key;
-            var dot = new Grid { Width = 28, Height = 28, Children = { new Ellipse { Fill = Palette.Brush(key, Dark) ?? Themed("ControlFillColorDefaultBrush"), Stroke = Themed(on ? "AccentFillColorDefaultBrush" : "ControlStrongStrokeColorDefaultBrush"), StrokeThickness = on ? 2 : 1 } } };
-            if (on) dot.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 14 });
-            var b = new Button { Content = dot, Width = 40, Height = 40, Padding = new(0), Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
-            ToolTipService.SetToolTip(b, name);
-            AutomationProperties.SetName(b, on ? name + ", selected" : name);
-            b.Click += (_, _) => { ColorFlyout.Hide(); Soak(note); Act(note, () => Store.SetColor(note, key)); };
-            grid.Children.Add(b);
-        }
-        ColorFlyout.Content = grid;
+        ColorFlyout.Content = Dots(k => k == note.Color, key => { ColorFlyout.Hide(); Soak(note); Act(note, () => Store.SetColor(note, key)); });
     }
 
     private void OnLabelsOpening(object? sender, object e)
     {
-        if (_note is not { } note) return;
+        if (_note is { } note) LabelFlyout.Content = LabelTicks([note], change => Act(note, change));
+    }
+
+    /// <summary>A tick box for every label. With several notes, a label only some of them have is shown as half ticked.</summary>
+    internal ScrollViewer LabelTicks(IReadOnlyList<Note> notes, Func<Action, bool> act)
+    {
         var panel = new StackPanel { Width = 220 };
-        void Tick(Label label, bool added)
+        var ticks = new Dictionary<string, CheckBox>();
+        void Tick(Label label)
         {
-            var c = new CheckBox { Content = new TextBlock { Text = label.Name, TextTrimming = TextTrimming.CharacterEllipsis }, IsChecked = note.LabelIds.Contains(label.Id) };
+            var have = notes.Count(n => n.LabelIds.Contains(label.Id));
+            var c = ticks[label.Id] = new CheckBox { Content = LabelLook.Named(label, Dark), IsChecked = have == 0 ? false : have == notes.Count ? true : null };
             AutomationProperties.SetName(c, label.Name);
-            c.Click += (_, _) => Act(note, () => Store.SetLabel(note, label.Id, c.IsChecked == true));
-            panel.Children.Insert(added ? panel.Children.Count - 1 : panel.Children.Count, c);
+            c.Click += (_, _) =>
+            {
+                var on = notes.Any(n => !n.LabelIds.Contains(label.Id));
+                act(() => Store.SetLabel(notes, label.Id, on));
+                c.IsChecked = notes.All(n => n.LabelIds.Contains(label.Id));
+            };
+            panel.Children.Insert(ticks.Count - 1, c);
         }
-        foreach (var label in Store.Labels) Tick(label, false);
+        foreach (var label in Store.Labels) Tick(label);
         var box = new TextBox { PlaceholderText = "New label", MaxLength = 40, Margin = new(0, 4, 0, 0) };
         AutomationProperties.SetName(box, "New label");
         box.KeyDown += (_, k) =>
         {
             if (k.Key != VirtualKey.Enter || string.IsNullOrWhiteSpace(box.Text)) return;
             k.Handled = true;
-            var isNew = Store.FindLabel(box.Text) == null;
             Label? label = null;
-            if (!Act(note, () => { label = Store.AddLabel(box.Text); Store.SetLabel(note, label.Id, true); })) return;
-            if (isNew) { Tick(label!, true); BuildNav(); }
-            else foreach (var c in panel.Children.OfType<CheckBox>()) if (AutomationProperties.GetName(c) == label!.Name) c.IsChecked = true;
+            if (!act(() => { label = Store.AddLabel(box.Text); Store.SetLabel(notes, label.Id, true); })) return;
+            if (ticks.TryGetValue(label!.Id, out var c)) c.IsChecked = true;
+            else { Tick(label); BuildNav(); }
             box.Text = "";
         };
         panel.Children.Add(box);
-        LabelFlyout.Content = new ScrollViewer { Content = panel, MaxHeight = 360 };
+        return new() { Content = panel, MaxHeight = 360 };
     }
 
     // ---- Earlier versions --------------------------------------------------------------------
@@ -349,6 +353,10 @@ public sealed partial class MainWindow
         Add(Fmt.Strike, "\uEDE0", "Strikethrough");
         Add(Fmt.Highlight, "\uE7E6", "Highlight");
         Add(Fmt.Code, "\uE943", "Code");
+        var link = new AppBarButton { Icon = new FontIcon { Glyph = "\uE71B", FontSize = 16 }, Label = "Link to a note (Ctrl+K)" };
+        ToolTipService.SetToolTip(link, link.Label);
+        link.Click += (_, _) => Editor.Press(VirtualKey.K, ctrl: true);
+        Tools.PrimaryCommands.Add(link);
         Tools.PrimaryCommands.Add(new AppBarSeparator());
         Add(Fmt.Heading, "H1", "Heading", Text);
         Add(Fmt.Subheading, "H2", "Subheading", Text);

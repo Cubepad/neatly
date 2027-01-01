@@ -54,6 +54,16 @@ public sealed partial class NoteEditor : UserControl
     /// <summary>The cursor or text changed, so toolbar buttons may need to light up.</summary>
     public event Action? StateChanged;
 
+    /// <summary>Has a say about a key before the editor does. Returns true if it used it.</summary>
+    internal Func<VirtualKey, bool>? First;
+    /// <summary>Ctrl+F, or Ctrl+H for replacing too.</summary>
+    internal event Action<bool>? FindAsked;
+    internal event Action? LinkAsked;
+    /// <summary>Ctrl+click or Ctrl+Enter at this place in the text.</summary>
+    internal event Action<int>? Followed;
+    /// <summary>The cursor left the note, or the text scrolled under it.</summary>
+    internal event Action? Left;
+
     public NoteEditor()
     {
         Content = _box;
@@ -67,6 +77,14 @@ public sealed partial class NoteEditor : UserControl
         _box.TextCompositionEnded += (_, _) => { _composing = false; DispatcherQueue.TryEnqueue(OnTextChanged); };
         _box.PreviewKeyDown += OnKey;
         _box.Paste += OnPaste;
+        _box.LostFocus += (_, _) => Left?.Invoke();
+        _box.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, _) => Left?.Invoke()), true);
+        _box.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!Down(VirtualKey.Control) || e.GetCurrentPoint(_box).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonReleased) return;
+            var at = _box.Document.GetRangeFromPoint(e.GetCurrentPoint(_box).Position, PointOptions.ClientCoordinates).StartPosition;
+            DispatcherQueue.TryEnqueue(() => { CatchUp(); Followed?.Invoke(Math.Clamp(at, 0, _value.Text.Length)); });
+        }), true);
         _box.CopyingToClipboard += (_, e) => { e.Handled = true; Copy(); };
         _box.CuttingToClipboard += (_, e) => { e.Handled = true; Copy(); Replace(""); };
         // The box puts its own font and colour on all of the text when it's first laid out, so ours go on after that.
@@ -110,6 +128,7 @@ public sealed partial class NoteEditor : UserControl
         _box.Document.UndoLimit = 0; // Its undo history would record our styling; we keep our own.
         _value = new(text, 0);
         _undo.Clear(); _redo.Clear();
+        LookAgain();
         ShowAll();
         var exact = _exact = ReadBox() == text;
         _readOnly = readOnly;
@@ -268,6 +287,7 @@ public sealed partial class NoteEditor : UserControl
         for (var i = 0; i < lines; i++) blocks[i] = i < line || (lines == _blocks.Length && i > line) ? _blocks[Math.Min(i, _blocks.Length - 1)] : Block.Unknown;
         _blocks = blocks;
         _value = next;
+        LookAgain();
     }
 
     private void Select(int start, int end)
@@ -292,6 +312,99 @@ public sealed partial class NoteEditor : UserControl
         _busy = false;
         Select(_value.Start, _value.Start);
         Restyle();
+    }
+
+    // ---- Finding ---------------------------------------------------------------------------
+
+    private string _query = "";
+    private List<int> _found = [];
+    internal int FoundCount => _found.Count;
+    /// <summary>Which match is the current one, from 0. -1 if there are none.</summary>
+    internal int FoundAt { get; private set; } = -1;
+
+    /// <summary>The text or the words changed, so the matches are somewhere else.</summary>
+    private void LookAgain()
+    {
+        if (_query.Length == 0 && _found.Count == 0) { FoundAt = -1; return; }
+        _found = Neatly.Core.Finding.Matches(_value.Text, _query);
+        FoundAt = Math.Min(Math.Max(FoundAt, 0), _found.Count - 1);
+    }
+
+    /// <summary>Marks every place these words are, starting from the cursor.</summary>
+    internal void Find(string query)
+    {
+        CatchUp();
+        _query = LineEndings.Normalize(query);
+        FoundAt = 0;
+        LookAgain();
+        GoToMatch(_value.Min);
+    }
+
+    /// <summary>Makes the first match from here on the current one.</summary>
+    private void GoToMatch(int from)
+    {
+        if (_found.Count > 0) FoundAt = Math.Max(0, _found.FindIndex(p => p >= from));
+        ShowMatches();
+    }
+
+    internal void Step(int by)
+    {
+        if (_found.Count == 0) return;
+        FoundAt = (FoundAt + by + _found.Count) % _found.Count;
+        ShowMatches();
+    }
+
+    private void ShowMatches()
+    {
+        if (!_exact) return;
+        var was = _box.IsReadOnly;
+        _box.IsReadOnly = false; // Styling needs that, and it isn't an edit.
+        Restyle();
+        _box.IsReadOnly = was;
+        if (FoundAt >= 0) _box.Document.GetRange(_found[FoundAt], _found[FoundAt] + _query.Length).ScrollIntoView(PointOptions.None);
+    }
+
+    internal void StopFinding(bool select)
+    {
+        var at = FoundAt >= 0 ? _found[FoundAt] : -1; var length = _query.Length;
+        _query = "";
+        LookAgain();
+        ShowMatches();
+        if (select && at >= 0) { Select(at, at + length); StateChanged?.Invoke(); }
+    }
+
+    internal void ReplaceFound(string with)
+    {
+        CatchUp();
+        if (FoundAt < 0 || _box.IsReadOnly) return;
+        var at = _found[FoundAt]; with = LineEndings.Normalize(with);
+        Change(new(_value.Text[..at] + with + _value.Text[(at + _query.Length)..], at + with.Length));
+        GoToMatch(at + with.Length); // Not inside what was just put there.
+    }
+
+    /// <summary>Replaces every match in one step, so one undo brings them all back. Returns how many there were.</summary>
+    internal int ReplaceAllFound(string with)
+    {
+        CatchUp();
+        if (FoundAt < 0 || _box.IsReadOnly) return 0;
+        var (found, length) = (_found, _query.Length); with = LineEndings.Normalize(with);
+        var before = found.TakeWhile(p => p + length <= _value.Min).Count();
+        var text = Neatly.Core.Finding.ReplaceAll(_value.Text, found, length, with);
+        Change(new(text, Math.Clamp(_value.Min + before * (with.Length - length), 0, text.Length)));
+        ShowMatches();
+        return found.Count;
+    }
+
+    /// <summary>Whether you're typing in the note.</summary>
+    internal bool IsIn => _box.FocusState != FocusState.Unfocused;
+
+    internal void Put(TextValue value) { CatchUp(); Change(value); FocusText(); }
+
+    /// <summary>Where the cursor is, in <paramref name="within"/>.</summary>
+    internal Windows.Foundation.Rect CursorPlace(UIElement within)
+    {
+        _box.Document.Selection.GetRect(PointOptions.ClientCoordinates, out var place, out _);
+        return _box.TransformToVisual(within).TransformBounds(place);
     }
 
     private void Replace(string insert)
@@ -339,6 +452,7 @@ public sealed partial class NoteEditor : UserControl
     private void OnKey(object sender, KeyRoutedEventArgs e)
     {
         if (_composing) return;
+        if (First != null && !Down(VirtualKey.Control) && !Down(VirtualKey.Shift) && !Down(VirtualKey.Menu) && First(e.Key)) { e.Handled = true; return; }
         e.Handled = Press(e.Key, Down(VirtualKey.Control), Down(VirtualKey.Shift), Down(VirtualKey.Menu));
     }
 
@@ -354,6 +468,10 @@ public sealed partial class NoteEditor : UserControl
             case VirtualKey.B when ctrl: Toggle(Fmt.Bold); return true;
             case VirtualKey.I when ctrl: Toggle(Fmt.Italic); return true;
             case VirtualKey.U when ctrl: Toggle(Fmt.Underline); return true;
+            case VirtualKey.K when ctrl && !shift: if (!_box.IsReadOnly) LinkAsked?.Invoke(); return true;
+            case VirtualKey.F when ctrl && !shift: FindAsked?.Invoke(false); return true;
+            case VirtualKey.H when ctrl && !shift: FindAsked?.Invoke(true); return true;
+            case VirtualKey.Enter when ctrl: Followed?.Invoke(_value.Start); return true;
             case VirtualKey.Back when !ctrl && _value.Collapsed && !_box.IsReadOnly: Backspace(); return true;
             case VirtualKey.Delete when !ctrl && !shift && _value.Collapsed && !_box.IsReadOnly: Delete(); return true;
             case VirtualKey.Left when !ctrl && !shift && _value.Collapsed: Move(-1); return true;
@@ -423,8 +541,12 @@ public sealed partial class NoteEditor : UserControl
         foreach (var i in p.Swaps.Keys) p.Hidden[i] = p.Hidden[i + 1] = true;
         if (RichText.EmptyPairAt(_value) is { } pair)
             for (var i = 0; i < pair.Length; i++) p.Hidden[pair.Open + i] = p.Hidden[pair.Close + i] = true;
+        for (var m = 0; m < _found.Count; m++)
+            for (var i = _found[m]; i < Math.Min(_found[m] + _query.Length, t.Length); i++) formats[i] |= m == FoundAt ? CurrentMatch : Match;
         return (formats, p.Hidden);
     }
+
+    private const int Match = 1 << 20, CurrentMatch = 1 << 21; // Beyond what Fmt uses.
 
     private static Block BlockOf(ReadOnlySpan<char> line) =>
         line.StartsWith("- ") || line.StartsWith("* ") ? Block.Bullet : line.StartsWith("> ") ? Block.Quote : Block.Normal;
@@ -538,7 +660,7 @@ public sealed partial class NoteEditor : UserControl
     private int TypingStyle(int[] formats)
     {
         var pos = _value.Start;
-        return pos > 0 && _value.Text[pos - 1] != '\n' ? formats[pos - 1] & ~(1 << (int)Fmt.Bullet) : 0;
+        return pos > 0 && _value.Text[pos - 1] != '\n' ? formats[pos - 1] & ~(1 << (int)Fmt.Bullet | Match | CurrentMatch) : 0;
     }
 
     private const string CodeFont = "Cascadia Mono";
@@ -559,7 +681,8 @@ public sealed partial class NoteEditor : UserControl
             Mono: Has(Fmt.Code),
             Size: MathF.Round(size * 2) / 2, // RTF sizes are in half points.
             Text: Has(Fmt.Link) || Has(Fmt.NoteLink) || Has(Fmt.Numbered) ? accent : Has(Fmt.Quote) ? Grey(dark ? (byte)200 : (byte)95) : Grey(dark ? (byte)255 : (byte)27),
-            Back: Has(Fmt.Highlight) ? (dark ? Color.FromArgb(255, 107, 87, 0) : Color.FromArgb(255, 255, 236, 140)) : Has(Fmt.Code) ? Grey(dark ? (byte)60 : (byte)235) : null);
+            Back: (look.Formats & CurrentMatch) != 0 ? (dark ? Color.FromArgb(255, 190, 106, 10) : Color.FromArgb(255, 255, 158, 61)) : (look.Formats & Match) != 0 ? (dark ? Color.FromArgb(255, 112, 68, 18) : Color.FromArgb(255, 255, 211, 148))
+                : Has(Fmt.Highlight) ? (dark ? Color.FromArgb(255, 107, 87, 0) : Color.FromArgb(255, 255, 236, 140)) : Has(Fmt.Code) ? Grey(dark ? (byte)60 : (byte)235) : null);
     }
 
     private ITextCharacterFormat Format(Look look)

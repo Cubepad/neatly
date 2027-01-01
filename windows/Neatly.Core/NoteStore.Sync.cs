@@ -103,13 +103,15 @@ public sealed partial class NoteStore
 
     // ---- Labels -------------------------------------------------------------------------------
 
-    internal static (string Name, long CreatedAt, long ChangedAt) Local(Label l) => (l.Name, Note.Long(l.Json, "createdAt") ?? 0, Note.Long(l.Json, "changedAt") ?? 0);
+    internal static LocalLabel Local(Label l) => new(l.Name, l.Color, l.Icon, Note.Long(l.Json, "createdAt") ?? 0, Note.Long(l.Json, "changedAt") ?? 0);
 
-    internal Label ApplySyncedLabel(string id, string name, long createdAt, long changedAt)
+    internal Label ApplySyncedLabel(string id, LocalLabel now)
     {
         var was = _labels.GetValueOrDefault(id);
         var json = (JsonObject?)was?.Json.DeepClone() ?? new JsonObject { ["syncId"] = id };
-        json["name"] = name; json["createdAt"] = createdAt; json["changedAt"] = Math.Max(changedAt, Note.Long(json, "changedAt") ?? 0);
+        json["name"] = now.Name; json["createdAt"] = now.CreatedAt; json["changedAt"] = Math.Max(now.ChangedAt, Note.Long(json, "changedAt") ?? 0);
+        if (now.Color != null) json["color"] = now.Color;
+        if (now.Icon != null) json["icon"] = now.Icon;
         _undo.Add(() => { if (was != null) _labels[id] = was; else _labels.Remove(id); });
         if (was == null) ForgetDeletion(id);
         Put(LabelKind, id, json);

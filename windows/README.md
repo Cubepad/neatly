@@ -32,6 +32,23 @@ Drag an item by the handle on its left. Its sub-items come along, and **Esc** pu
 
 Finished items go under **Completed**. The open note's **⋯** menu sorts the list, unticks everything or removes what's completed, and you can undo each of those for a few seconds.
 
+## Finding and organising
+
+The button beside the search box filters by where a note is, its type, label, colour, reminder and links, with or without words in the search box.
+
+To select several notes, Ctrl + click a card, or right-click it and choose **Select**. Shift + click selects everything up to there. You can then pin, colour, label, archive, copy, merge or delete them together.
+
+Type `[[` in a note to link to another one. **Linked from**, at the bottom of a note, lists the notes that link to it. To start from a template, use the arrow beside the new note button. To make your own, open a note's **⋯** menu and choose **Save as a template**. Templates stay on this PC.
+
+Right-click a label to change its name, colour or icon. Those sync.
+
+| | |
+| --- | --- |
+| Ctrl + F | Find in the open note, or search everything when you're not in one |
+| Ctrl + H | Find and replace |
+| Ctrl + K | Link to a note |
+| Ctrl + click, Ctrl + Enter | Open a link |
+
 ## Syncing
 
 Open **Sync** in the menu on the left and follow the steps. [The main README](../README.md#syncing-with-your-pc) has them too. Neatly syncs a few seconds after you change something, when you close it, and when another device has something new. With a folder it notices straight away. With Google it looks every 30 seconds and when you come back to the window.
@@ -73,7 +90,7 @@ Locked notes. Locked notes never leave the device where they were locked. Backup
 
 ## The code
 
-- `Neatly.Core`: notes, storage (`NoteStore.cs`), photos, backups, encryption and merging (`Sync`). No UI.
+- `Neatly.Core`: notes, storage (`NoteStore.cs`), searching, links and templates (`Finding.cs`), photos, backups, encryption and merging (`Sync`). No UI.
 - `Neatly.Core.Tests`: tests for storage, and comparisons with results recorded from the Android app in `../fixtures`.
 - `Neatly.App`: the window. `NoteEditor.cs` is the text editor. It holds Neatly's own text, with markers such as `**` hidden, so saving never converts anything. `SyncRunner.cs` decides when to sync, and `SyncPlace.cs` where.
 
@@ -93,7 +110,7 @@ To see every screen in light and dark with made-up notes:
 dotnet run --project Neatly.App -- --pictures pictures
 ```
 
-Add `screens`, `themes` or `film` to the end for only some of them. The film is a few frames of each animation.
+Add `screens`, `remind`, `find`, `themes` or `film` to the end for only some of them. The film is a few frames of each animation.
 
 ## Testing
 
@@ -104,7 +121,7 @@ dotnet run --project Neatly.App -- --check sync report.txt
 dotnet run --project Neatly.App -- --check google report.txt
 ```
 
-The last three drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing with a folder, and the `google` one covers signing in and syncing with a pretend Google. Both save pictures of the window beside the report. The first takes a minute or two: add `everyday`, `reminders` or `large` to the end for a part of it, which can run at the same time. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
+The last three drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing with a folder, and the `google` one covers signing in and syncing with a pretend Google. Both save pictures of the window beside the report. The first takes a minute or two: add `everyday`, `reminders`, `finding` or `large` to the end for a part of it, which can run at the same time. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
 
 Released builds are trimmed, which can break things that work in debug. To run the check on a trimmed build:
 

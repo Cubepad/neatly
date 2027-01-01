@@ -46,8 +46,8 @@ internal static class Pictures
             bool Want(string p) => part == p || part == "all";
             if (Want("screens")) await Both("empty");
 
-            string home = store.AddLabel("Home").Id, work = store.AddLabel("Work").Id, travel = store.AddLabel("Travel").Id;
-            store.AddLabel("Recipes");
+            string home = store.AddLabel("Home", "mint", "home").Id, work = store.AddLabel("Work", "sky", "work").Id, travel = store.AddLabel("Travel", "peach", "travel").Id;
+            store.AddLabel("Recipes", "grape", "food"); store.AddLabel("Someday");
             Note Text(string title, string text, string color, params string[] labels)
             {
                 var n = store.Create(); (n.Title, n.Content, n.Color) = (title, text, color); store.Save(n);
@@ -93,6 +93,40 @@ internal static class Pictures
                     root.RequestedTheme = ElementTheme.Light; ((Panel)root).Children.Remove(panel);
                 }
                 store.SetReminder(trip, null);
+            }
+            // What a flyout or dialog holds, inside the window for a moment.
+            async Task Inset(Func<FrameworkElement> make, string name)
+            {
+                foreach (var dark in (bool[])[false, true])
+                {
+                    root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light; await Task.Delay(100);
+                    var panel = new Grid { Padding = new(20), Children = { make() }, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                    ((Panel)root).Children.Add(panel); Canvas.SetZIndex(panel, 99); Grid.SetRowSpan(panel, 9); Grid.SetColumnSpan(panel, 9);
+                    await Task.Delay(500); await Take(panel, Path.Combine(to, $"{name}{(dark ? "-dark" : "")}.png"));
+                    ((Panel)root).Children.Remove(panel);
+                }
+                root.RequestedTheme = ElementTheme.Light;
+            }
+            if (Want("screens") || part == "find")
+            {
+                window.Open(trip); await Both("labels");
+                await Inset(() => window.LabelForm(store.LabelById(travel)).Content, "label-form");
+                window.PickWith(shop, false); window.PickWith(only, false); await Both("picking");
+                await Inset(() => { var t = window.LabelTicks(window.Picks, _ => false); t.Width = 240; return t; }, "pick-labels");
+                window.StopPicking(); await Task.Delay(300);
+                var hotel = Text("Hotel notes", "Ask about a late check-out.\nIt's ten minutes from the station, see [[Lisbon in spring]] for the rest.\nThe late train is the last one.", "sky", travel); window.SaveNow();
+                window.Open(hotel); var ed = window.TextEditor; ed.FocusText(); await Task.Delay(300); ed.Box.Document.Selection.SetRange(27, 27); ed.Box.Document.Selection.TypeText(" See [["); await Task.Delay(300); await Both("link-list");
+                ed.Undo(); ed.Box.Document.Selection.SetRange(75, 75); await Task.Delay(300); await Shot("link-open");
+                window.OpenFind(true); window.FindWords.Text = "late"; window.ReplaceWords.Text = "early"; await Task.Delay(300); window.StepFound(1); await Both("find");
+                Size(860, 600); await Shot("find-small"); Size(1240, 800); window.CloseFind(); window.Open(trip); await Both("linked-from");
+                store.SaveTemplate(shop, "Weekly shop"); store.SaveTemplate(hotel, "Hotel"); await Inset(() => window.TemplateCards(_ => { }), "templates");
+                store.DeleteForever([hotel]); window.SaveNow(); window.GoHome(); window.Open(trip);
+                window.SearchBox.Text = "a"; await Both("search");
+                window.Narrow(new() { Labels = new HashSet<string> { home, travel }, Colors = new HashSet<string> { "mint", "peach" }, Pinned = true }, null); await Both("search-filters");
+                await Inset(window.FilterForm, "filter-form");
+                window.SearchBox.Text = "zebra"; await Shot("search-nothing");
+                window.Narrow(new(), null); window.SearchBox.Text = ""; await Task.Delay(200);
+                Size(860, 600); window.Narrow(new() { Links = true }, null); await Shot("search-small"); window.PickAll(); await Shot("picking-small"); window.StopPicking(); window.Narrow(new(), null); Size(1240, 800);
             }
             if (Want("film")) await Film(window, to, trip, shop, lake, paint);
             if (Want("screens")) {

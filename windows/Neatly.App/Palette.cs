@@ -27,6 +27,21 @@ internal static class Palette
         return Brushes[(key, dark)] = new(dark ? Tone(c.Hue, c.Chroma * 0.75, 27) : Tone(c.Hue, c.Chroma, 91));
     }
 
+    // A label's colour has to show on a note of the same colour, so these are stronger than the notes' own. The same as in Color.kt.
+
+    /// <summary>For a label's icon. Null if it has no colour, and in high contrast.</summary>
+    public static Brush? LabelTint(string? key, bool dark) => Strong(key, dark, "tint", c => Tone(c.Hue, Math.Max(c.Chroma * 1.6, 0.04), dark ? 78 : 44));
+
+    /// <summary>Behind a label's name.</summary>
+    public static Brush? LabelFill(string? key, bool dark) => Strong(key, dark, "fill", c => Tone(c.Hue, c.Chroma * (dark ? 0.9 : 1.1), dark ? 36 : 83));
+
+    private static Brush? Strong(string? key, bool dark, string kind, Func<(string Key, string Name, double Hue, double Chroma), Color> tone)
+    {
+        var c = Colors.FirstOrDefault(c => c.Key == key);
+        if (c.Chroma == 0 || HighContrast) return null;
+        return Brushes.TryGetValue((kind + key, dark), out var brush) ? brush : Brushes[(kind + key, dark)] = new(tone(c));
+    }
+
     /// <summary>A brush from Theme.xaml or Windows' own, for this window's theme. Resources looked up in code follow the app's.</summary>
     public static Brush? Theme(string key, bool dark, bool evenInHighContrast = false)
     {
