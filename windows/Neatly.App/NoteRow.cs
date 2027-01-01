@@ -91,7 +91,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
     private bool _far;
     /// <summary>Whether its card is well out of sight. Those can let go of their photos.</summary>
-    internal bool Far { get => _far; set { if (value == _far) return; _far = value; if (!value && Note.Photos.FirstOrDefault() != _photoName) PropertyChanged?.Invoke(this, new(nameof(Photo))); if (!value) AskForPage(); } }
+    internal bool Far { get => _far; set { if (value == _far) return; _far = value; if (!value && Note.Photos.FirstOrDefault() != _photoName) PropertyChanged?.Invoke(this, new(nameof(Photo))); if (!value) AskForPage(); else if (_pagePicture != null) { _pagePicture = null; PropertyChanged?.Invoke(this, new(nameof(PagePicture))); } } }
 
     /// <summary>The first photo. Only loaded for cards in the list that aren't far away.</summary>
     public ImageSource? Photo
@@ -128,6 +128,14 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     /// <summary>Whether link previews are on in Settings.</summary>
     internal static bool ShowPages { get; set; } = true;
     public Visibility HasPage { get; private set; } = Visibility.Collapsed;
+    /// <summary>A note that's only a link shows the page's picture large. Anything else has a row for the page under its text.</summary>
+    public Visibility HasBigPage => HasPage == Visibility.Visible && _bare && _page != null && _ratio > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility HasPageRow => HasBigPage == Visibility.Visible ? Visibility.Collapsed : HasPage;
+    /// <summary>The picture's width divided by its height, unless that would make the card very tall or flat.</summary>
+    public double PageRatio => Math.Clamp(_ratio, 1.2, 2.4);
+    public Brush? PagePicture => _pagePicture;
+    private bool _bare;
+    private double _ratio;
     public string PageTitle { get; private set; } = "";
     public string PageAbout { get; private set; } = "";
     /// <summary>Until there's a picture, or if there's none, the site's first letter stands in for it.</summary>
@@ -148,7 +156,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
     private void ShowPage(string? url, bool dark)
     {
-        if (url != _pageUrl) (_pageUrl, _page, _pagePicture) = (url, null, null);
+        if (url != _pageUrl) (_pageUrl, _page, _pagePicture, _ratio) = (url, null, null, 0);
         HasPage = url == null ? Visibility.Collapsed : Visibility.Visible;
         (PageTitle, PageAbout, PageLetter, PageFill) = ("", "", "", null);
         if (url == null) return;
@@ -158,6 +166,12 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
         PageAbout = Title == host && _page?.Description is { } about ? about : site != PageTitle ? site : "Web page";
         PageLetter = _pagePicture == null ? host[..1].ToUpperInvariant() : "";
         PageFill = _pagePicture == null ? Palette.Theme("MintBrush", dark) : _pagePicture;
+        if (HasBigPage == Visibility.Visible)
+        {
+            // The page's title is the card's, or is under the note's own.
+            if (Note.Title.Trim().Length == 0) Title = PageTitle; else if (!PageTitle.Equals(Title, StringComparison.OrdinalIgnoreCase)) Preview = PageTitle;
+            PageAbout = PageTitle == host ? "Web page" : site;
+        }
         AskForPage();
     }
 
@@ -165,21 +179,22 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     /// <summary>Reads the page, unless the card is out of sight.</summary>
     private async void AskForPage()
     {
-        if (_pageUrl is not { } url || _far || _page != null || _asking == url) return;
+        if (_pageUrl is not { } url || _far || _page != null && (_pagePicture != null || _ratio == 0) || _asking == url) return;
         _asking = url;
         var found = await loadPage(Note, url, () => url == _pageUrl && !_far);
         if (_asking == url) _asking = null;
         if (found == null || url != _pageUrl) return;
-        (_page, _pagePicture) = (found.Page, found.Picture);
+        (_page, _pagePicture, _ratio) = (found.Page, found.Picture, found.Ratio);
         ShowPage(url, _darkPage);
-        foreach (var p in (string[])[nameof(PageTitle), nameof(PageAbout), nameof(PageLetter), nameof(PageFill)]) PropertyChanged?.Invoke(this, new(p));
+        HasPreview = Preview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PropertyChanged?.Invoke(this, new(null));
     }
 
     /// <summary>It's arrived, or its card has grown, so load it again.</summary>
     public void ForgetPhoto() => _photoName = null;
 
     /// <summary>Screen readers read this out for the row.</summary>
-    public override string ToString() => string.Join(", ", ((IEnumerable<string>)[HasBox == Visibility.Collapsed ? "" : IsPicked == Visibility.Visible ? "Selected" : "Not selected", Title, Pinned == Visibility.Visible ? "pinned" : "", Reminder.Length > 0 ? "reminder " + Reminder : "", Preview, PageTitle.Length > 0 ? "links to " + PageTitle : "", _left, _count, When, .. _labels.Select(l => l.Name)]).Where(s => s.Length > 0));
+    public override string ToString() => string.Join(", ", ((IEnumerable<string>)[HasBox == Visibility.Collapsed ? "" : IsPicked == Visibility.Visible ? "Selected" : "Not selected", Title, Pinned == Visibility.Visible ? "pinned" : "", Reminder.Length > 0 ? "reminder " + Reminder : "", Preview, PageTitle.Length > 0 && PageTitle != Title && PageTitle != Preview ? "links to " + PageTitle : "", _left, _count, When, .. _labels.Select(l => l.Name)]).Where(s => s.Length > 0));
     private List<(string, bool Checked, int Indent, string Due, bool Late)> _items = [];
     private string _left = "", _count = "";
     private List<LabelChip> _labels = [];
@@ -214,7 +229,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
         var labels = Note.LabelIds.Select(store.LabelById).OfType<Label>().Select(l => LabelChip.Of(l, dark)).ToList();
         if (!labels.SequenceEqual(_labels) || _most != Look.Labels) { (_labels, _most) = (labels, Look.Labels); Labels = labels.Count > _most ? [labels[0], LabelChip.More(labels.Count - 1, dark)] : [.. labels]; }
-        (_darkPage, var none) = (dark, url == null);
+        (_darkPage, _bare, var none) = (dark, url != null && body.Trim().Length == 0 && Note.Photos.Count == 0, url == null);
         ShowPage(url, dark);
         HasText = none && Note.Photos.Count > 0 && Note.Title.Trim().Length == 0 && body.Trim().Length == 0 && written.Count == 0 && labels.Count == 0 && !Note.IsTrashed && Note.ReminderAt == null ? Visibility.Collapsed : Visibility.Visible;
         HasPreview = Preview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

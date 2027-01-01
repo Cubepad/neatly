@@ -128,6 +128,8 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     /** Plays the cards' entrance once, when the app opens. */
     val entrance = com.example.neatly.ui.components.Entrance()
 
+    val linkPages = com.example.neatly.ui.components.LinkPages(repository, viewModelScope)
+
     private val _section = MutableStateFlow<Section>(Section.Notes)
     val section = _section.asStateFlow()
 

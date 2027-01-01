@@ -142,8 +142,9 @@ private fun LinkCard(url: String, preview: LinkPreview?, onHide: () -> Unit) {
                 Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                if (image != null) {
-                    AsyncImage(image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                var missing by remember(image) { mutableStateOf(false) }
+                if (image != null && !missing) {
+                    AsyncImage(image, null, contentScale = ContentScale.Crop, onError = { missing = true }, modifier = Modifier.fillMaxSize())
                 } else {
                     Text(
                         hostOf(url).firstOrNull()?.uppercase() ?: "?",

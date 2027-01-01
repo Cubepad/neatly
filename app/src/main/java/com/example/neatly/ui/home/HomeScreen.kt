@@ -849,7 +849,10 @@ private fun PinnedCarousel(notes: List<Note>, onOpen: (Note) -> Unit, onLongPres
         modifier = Modifier.fillMaxWidth().height(210.dp),
     ) { i ->
         val note = notes[i]
+        val page = rememberPage(note)
         val image = note.images.firstOrNull()
+        val pictured = image != null
+        val pagePicture = if (pictured) null else page?.picture
         val info = carouselItemDrawInfo
         val cardShape = RoundedCornerShape(28.dp)
         // The carousel squeezes items by masking them. This inner box is laid out exactly over the
@@ -869,16 +872,31 @@ private fun PinnedCarousel(notes: List<Note>, onOpen: (Note) -> Unit, onLongPres
                 .background(noteContainerColor(note.colorKey))
                 .combinedClickable(onClick = { onOpen(note) }, onLongClick = { onLongPress(note) })
         ) {
-            if (image != null) {
+            if (pictured) {
                 AsyncImage(ImageStore.model(image), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))))
             }
             // The carousel squeezes items by masking them; keep the text glued to the visible
             // part's left edge (so narrow items show the start of the note, not the end) and
             // fade the details away as an item gets small.
-            Column(
+            // A page's picture often has words in it, so the title goes under it instead of over it.
+            if (pagePicture != null && page != null) Column(Modifier.fillMaxSize().scaledInFlight()) {
+                PagePicture(
+                    pagePicture,
+                    Modifier.fillMaxWidth().padding(6.dp).weight(1f)
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 10.dp, bottomEnd = 10.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+                )
+                Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 16.dp)) {
+                    Text(note.title.ifBlank { page.title }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.PushPin, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp).graphicsLayer { rotationZ = 35f })
+                        Text(page.site, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            } else Column(
                 Modifier
-                    .align(if (image != null) Alignment.BottomStart else Alignment.TopStart)
+                    .align(if (pictured) Alignment.BottomStart else Alignment.TopStart)
                     .scaledInFlight()
                     .graphicsLayer {
                         val range = (info.maxSize - info.minSize).coerceAtLeast(1f)
@@ -888,25 +906,25 @@ private fun PinnedCarousel(notes: List<Note>, onOpen: (Note) -> Unit, onLongPres
             ) {
                 Icon(
                     Icons.Rounded.PushPin, null,
-                    tint = if (image != null) Color.White else MaterialTheme.colorScheme.primary,
+                    tint = if (pictured) Color.White else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = 35f },
                 )
                 Spacer(Modifier.height(8.dp))
                 var titleLines by remember { mutableIntStateOf(1) }
                 Text(
-                    note.title.ifBlank { if (note.isChecklist) "Checklist" else "Untitled" },
+                    note.title.ifBlank { if (note.isChecklist) "Checklist" else if (page?.bare == true) page.host else "Untitled" },
                     style = MaterialTheme.typography.headlineSmall,
-                    color = if (image != null) Color.White else MaterialTheme.colorScheme.onSurface,
+                    color = if (pictured) Color.White else MaterialTheme.colorScheme.onSurface,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     onTextLayout = { titleLines = it.lineCount },
                 )
-                if (image == null) {
+                if (!pictured) {
                     Spacer(Modifier.height(6.dp))
                     val open = remember(note) { note.items.groups().filterNot { it.root.checked }.flatMap { it.all }.filter { !it.checked && it.text.isNotBlank() } }
                     // As many as there's room for under the title.
                     if (note.isChecklist && open.isNotEmpty()) Column { open.take(if (titleLines > 1) 3 else 4).forEach { ChecklistLine(it) } }
                     else Text(
-                        remember(note, rich) { if (note.isChecklist) AnnotatedString("All done ✓") else RichText.preview(note.content, 5, rich, null) },
+                        remember(note, rich, page?.title) { if (note.isChecklist) AnnotatedString("All done ✓") else RichText.preview(if (page?.bare == true) page.title else page?.rest ?: note.content, 5, rich, null) },
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
                 }
             }

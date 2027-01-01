@@ -29,7 +29,7 @@ public sealed partial class MainWindow
     {
         // Back here, because Windows' pictures want the thread they were asked for on.
         using var stream = new MemoryStream(image).AsRandomAccessStream();
-        return await Shrink(stream, 160);
+        return await Shrink(stream, LinkPreviews.PictureSize);
     }, PreviewWeb);
 
     private void ShowPreviews(Note n)
@@ -70,24 +70,26 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Pages that have been shown since Neatly opened, with their pictures ready, so they don't appear bit by bit each time.</summary>
-    private readonly Dictionary<string, SeenPage> _seenPages = [];
+    private readonly OrderedDictionary<string, SeenPage> _seenPages = [];
 
     private async Task<SeenPage> PageAt(LinkPreviews pages, string url, CancellationToken stop = default)
     {
         var found = await pages.Find(url, stop);
         if (_seenPages.TryGetValue(url, out var seen) && (seen.Page with { Picture = null }) == (found with { Picture = null, ImageUrl = null }) && seen.Size == (found.Picture?.Length ?? 0)) return seen;
-        ImageBrush? picture = null;
+        ImageBrush? picture = null; var ratio = 0.0;
         if (found.Picture is { } bytes)
             try
             {
                 var bitmap = new BitmapImage();
                 await bitmap.SetSourceAsync(new MemoryStream(bytes).AsRandomAccessStream());
                 picture = new() { ImageSource = bitmap, Stretch = Stretch.UniformToFill };
+                if (bitmap.PixelWidth >= 300 && bitmap.PixelHeight > 0) ratio = (double)bitmap.PixelWidth / bitmap.PixelHeight; // A smaller one is often only the site's logo, and would look blurred.
             }
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException) { /* A letter stands in for it. */ }
         stop.ThrowIfCancellationRequested();
-        if (_seenPages.Count > 300) _seenPages.Clear();
-        return _seenPages[url] = new(found with { Picture = null, ImageUrl = null }, picture, found.Picture?.Length ?? 0);
+        _seenPages.Remove(url);
+        while (_seenPages.Count >= 60) _seenPages.RemoveAt(0); // Cards keep hold of the pictures they're showing.
+        return _seenPages[url] = new(found with { Picture = null, ImageUrl = null }, picture, found.Picture?.Length ?? 0, ratio);
     }
 
     private readonly SemaphoreSlim _pageTurns = new(4);
@@ -271,4 +273,5 @@ public sealed partial class MainWindow
 }
 
 /// <summary>A page a note links to, ready to show.</summary>
-public sealed record SeenPage(LinkPreview Page, ImageBrush? Picture, int Size);
+/// <param name="Ratio">The picture's width divided by its height, or 0 if there's none that can be shown large.</param>
+public sealed record SeenPage(LinkPreview Page, ImageBrush? Picture, int Size, double Ratio);

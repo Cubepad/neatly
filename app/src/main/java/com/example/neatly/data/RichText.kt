@@ -320,6 +320,10 @@ object RichText {
     /** The first link, without searching the rest of the note. */
     fun firstLink(text: String): String? = linkSequence(text).firstOrNull()?.second
 
+    /** [text] without the lines that only have [url] on them: next to its preview, those say nothing. */
+    fun withoutLink(text: String, url: String): String =
+        text.lineSequence().filterNot { val line = it.trim(); line == url || "https://$line" == url }.joinToString("\n")
+
     /** Each link's place in [text] and the address it opens. */
     fun linkSpans(text: String): List<Pair<IntRange, String>> = linkSequence(text).toList()
 

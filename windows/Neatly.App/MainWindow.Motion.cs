@@ -175,6 +175,10 @@ public sealed partial class MainWindow
         return (Math.Round(Page.Opacity, 2), MathF.Round(Page.Translation.Y, 1));
     }
     internal (bool, double) SaidShown => (Toast.IsOpen, Math.Round(Toast.Opacity, 2));
+    internal IReadOnlyList<Button> Photos => _photoButtons;
+    internal bool PhotosDrawn => _photoButtons.All(b => b.Content is Border { Background: Microsoft.UI.Xaml.Media.ImageBrush });
+    internal string PhotosSay => string.Join("\n", _photoButtons.SelectMany(SyncCheck.All<TextBlock>).Select(t => t.Text));
+    internal bool BigPage(Note n) => _rows.TryGetValue(n, out var r) && r.HasBigPage == Visibility.Visible && r.PagePicture is ImageBrush;
     internal string PageOnCard(Note n) => _rows.TryGetValue(n, out var r) && r.HasPage == Visibility.Visible ? $"{r.Title}|{r.Preview}|{r.PageTitle}|{r.PageAbout}" : "";
     internal void Turn() => OnTurn(TurnButton, new());
     internal string TurnSays => TurnButton.Label;

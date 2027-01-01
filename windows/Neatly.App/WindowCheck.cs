@@ -135,12 +135,14 @@ internal static class WindowCheck
                 var links = store.Create(); links.Content = "https://example.com/cabins and https://gone.example.net/x"; store.Save(links); window.Open(links);
                 await Until(() => window.PageOnCard(links).Contains("Lakeside")); Check("its card shows the page too", "https://example.com/cabins and https://gone.example.net/x||Lakeside cabins for two to six people|Cabin Club", window.PageOnCard(links));
                 await Until(() => window.PreviewTexts.Contains("Lakeside")); Check("a link shows its page", true, window.PreviewTexts.Contains("Lakeside cabins for two to six people"));
-                await Task.Delay(400); Check("with its picture", "160x106,letter", window.PreviewPictures);
+                await Task.Delay(400); Check("with its picture", "300x200,letter", window.PreviewPictures);
                 Check("and one that can't be read shows its address", true, window.PreviewTexts.Contains("gone.example.net/x")); var asked = web.Asked;
                 window.GoHome(); window.Open(links); await Task.Delay(300); Check("a page isn't read twice", asked, web.Asked);
                 window.TogglePreviews(); await Settle(); Check("previews can be hidden for a note", (false, false, "Show previews"), (links.ShowLinkPreviews, window.PreviewsOpen, window.PreviewsAsk)); window.TogglePreviews();
                 var bare = store.Create(); bare.Content = "https://example.com/bare"; store.Save(bare); window.GoHome(); await Until(() => window.PageOnCard(bare).Contains("Lakeside"));
-                Check("a note that's only a link isn't shown as an address", "example.com||Lakeside cabins for two to six people|Wood stoves, rowing boats and no wifi. Open from April.", window.PageOnCard(bare));
+                Check("a note that's only a link isn't shown as an address", "Lakeside cabins for two to six people||Lakeside cabins for two to six people|Cabin Club", window.PageOnCard(bare));
+                Check("and has the page's picture large", (true, false), (window.BigPage(bare), window.BigPage(links)));
+                bare.Title = "Ask Sam"; store.Save(bare); window.GoHome(); await Settle(); Check("with a title of its own, the page's is under it", "Ask Sam|Lakeside cabins for two to six people|Lakeside cabins for two to six people|Cabin Club", window.PageOnCard(bare));
                 var typed = store.Create(); window.Open(typed); var soFar = web.Asked; typed.Content = "https://example.com/hal"; store.Save(typed); window.SaveNow(); await Task.Delay(300); typed.Content = "https://example.com/half"; store.Save(typed); window.GoHome(); await Until(() => window.PageOnCard(typed).Contains("Lakeside")); await Task.Delay(1500);
                 Check("an address that's still being typed isn't opened", soFar + 2, web.Asked); asked = web.Asked;
                 choices.LinkPreviews = false; window.PreviewsChanged(); await Settle(); var other = store.Create(); other.Content = "https://example.com/another"; store.Save(other); window.Open(other); await Task.Delay(300);

@@ -90,6 +90,7 @@ public sealed partial class MainWindow
         var side = width < 600 ? 26 : 40;
         Status.Opacity = width < 470 && _note?.IsTrashed == false ? 0 : 1; // There's only room for the buttons.
         Page.Padding = new(side, 10, side, 0);
+        FitCover();
         NoteBar.Padding = new(side - (Reading ? 14 : 0), 10, width < 600 ? 6 : 14, 0);
         ToolRow.Margin = width < 600 ? new(8, 8, 8, 10) : new(16, 8, 16, 16);
         var each = Math.Clamp(Math.Floor((width - 2 - 16 - 12 - 46) / 14), 30, 40);

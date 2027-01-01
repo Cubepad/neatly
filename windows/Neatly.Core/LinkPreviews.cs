@@ -13,7 +13,7 @@ namespace Neatly.Core;
 /// <summary>What a web page says about itself, for the card under a note. <see cref="Failed"/> if it couldn't be read.</summary>
 public sealed record LinkPreview(string Url, string Site, string? Title = null, string? Description = null, string? ImageUrl = null, bool Failed = false)
 {
-    /// <summary>A small copy of the page's picture.</summary>
+    /// <summary>A smaller copy of the page's picture.</summary>
     public byte[]? Picture { get; init; }
 }
 
@@ -25,6 +25,8 @@ public sealed record LinkPreview(string Url, string Site, string? Title = null, 
 public sealed partial class LinkPreviews : IDisposable
 {
     public const int Most = 6;
+    /// <summary>How wide or tall a page's picture is kept. They were once smaller, and those are read again when next needed.</summary>
+    public const int PictureSize = 640;
     private const int MaxPage = 400_000, MaxPicture = 6_000_000, Redirects = 5, Iv = 12, Tag = 16;
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(12), FailedFor = TimeSpan.FromDays(1), FreshFor = TimeSpan.FromDays(14), KeptFor = TimeSpan.FromDays(60);
 
@@ -251,7 +253,7 @@ public sealed partial class LinkPreviews : IDisposable
             aes.Decrypt(data.AsSpan(0, Iv), data.AsSpan(Iv, plain.Length), data.AsSpan(^Tag..), plain, Encoding.UTF8.GetBytes("preview/" + Path.GetFileName(file)));
             if (JsonNode.Parse(plain) is not JsonObject o) return default;
             var p = new LinkPreview(url, (string?)o["site"] ?? "", (string?)o["title"], (string?)o["description"], null, (bool?)o["failed"] ?? false) { Picture = (string?)o["picture"] is { } s ? Convert.FromBase64String(s) : null };
-            return (p, DateTime.UnixEpoch.AddMilliseconds((long?)o["at"] ?? 0));
+            return (p, DateTime.UnixEpoch.AddMilliseconds(p.Picture != null && (int?)o["size"] != PictureSize ? 0 : (long?)o["at"] ?? 0));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or JsonException or InvalidOperationException or FormatException or ArgumentException) { return default; }
     }
@@ -261,7 +263,7 @@ public sealed partial class LinkPreviews : IDisposable
         var o = new JsonObject { ["site"] = p.Site, ["at"] = (long)(DateTime.UtcNow - DateTime.UnixEpoch).TotalMilliseconds };
         if (p.Title != null) o["title"] = p.Title;
         if (p.Description != null) o["description"] = p.Description;
-        if (p.Picture != null) o["picture"] = Convert.ToBase64String(p.Picture);
+        if (p.Picture != null) (o["picture"], o["size"]) = (Convert.ToBase64String(p.Picture), PictureSize);
         if (p.Failed) o["failed"] = true;
         var plain = Encoding.UTF8.GetBytes(o.ToJsonString());
         var file = At(p.Url);

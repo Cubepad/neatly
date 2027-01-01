@@ -94,6 +94,10 @@
                                 <FontIcon Glyph="&#xE840;" FontSize="14" Foreground="White" AutomationProperties.Name="Pinned" />
                             </Border>
                         </local:PhotoBox>
+                        <!-- The picture of the page it links to, for a note that's only a link. -->
+                        <local:PhotoBox Ratio="{x:Bind PageRatio, Mode=OneWay}" Margin="6,6,6,0" CornerRadius="{ThemeResource ControlCornerRadius}" Background="{ThemeResource ChipBrush}" Visibility="{x:Bind HasBigPage, Mode=OneWay}">
+                            <Border Background="{x:Bind PagePicture, Mode=OneWay}" />
+                        </local:PhotoBox>
                         <Grid Grid.Row="1" Padding="16,13,16,14" RowSpacing="7" Visibility="{x:Bind HasText, Mode=OneWay}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -124,8 +128,9 @@
                                 </Grid>
                             </StackPanel>
                             <StackPanel Grid.Row="2" Spacing="8">
+                                <TextBlock Text="{x:Bind PageAbout, Mode=OneWay}" Style="{StaticResource SmallText}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="{x:Bind HasBigPage, Mode=OneWay}" />
                                 <!-- The page it links to. It's as tall before the page has been read as after, so the cards below stay put. -->
-                                <Grid Height="52" Padding="6" ColumnSpacing="10" Background="{ThemeResource ChipBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Visibility="{x:Bind HasPage, Mode=OneWay}">
+                                <Grid Height="52" Padding="6" ColumnSpacing="10" Background="{ThemeResource ChipBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Visibility="{x:Bind HasPageRow, Mode=OneWay}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
@@ -426,6 +431,13 @@
                         </StackPanel>
                     </StackPanel>
 
+                    <!-- The first photo, right across the top, with the others small in its corner. -->
+                    <Grid x:Name="Cover" Background="{ThemeResource ChipBrush}" AllowDrop="True" DragOver="OnPhotoDrag" Drop="OnPhotoDrop" Visibility="Collapsed">
+                        <ScrollViewer x:Name="PhotoScroll" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,0" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="PhotoStrip" Orientation="Horizontal" Spacing="6" Padding="0,0,0,12" />
+                        </ScrollViewer>
+                    </Grid>
+
                     <Grid x:Name="NoteBar" SizeChanged="OnNoteBarSize" Grid.Row="1" Padding="40,10,14,0" ColumnSpacing="8" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -577,9 +589,6 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <ScrollViewer x:Name="PhotoScroll" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                            <StackPanel x:Name="PhotoStrip" Orientation="Horizontal" Spacing="8" Padding="0,0,0,12" />
-                        </ScrollViewer>
                         <TextBox x:Name="TitleBox" Grid.Row="1" PlaceholderText="Title" FontFamily="{StaticResource TitleFont}" FontStretch="SemiCondensed" FontSize="36" FontWeight="Bold" CharacterSpacing="-10" Padding="0,2" MaxHeight="180"
                                  Style="{StaticResource PlainTextBox}" TextChanged="OnTitleChanged" PreviewKeyDown="OnTitleKey" AutomationProperties.Name="Title" />
                         <StackPanel x:Name="NoteMarks" Grid.Row="2" Orientation="Horizontal" Spacing="6" Margin="0,2,0,10" Visibility="Collapsed">

@@ -241,6 +241,9 @@ public sealed partial class NoteStore : IDisposable
     /// <summary>Puts a photo back where it was.</summary>
     public void PutBackPhoto(Note note, string name, int index) => Change([note], n => { if (!n.Photos.Contains(name)) n.SetPhotos([.. n.Photos.Take(index), name, .. n.Photos.Skip(index)]); });
 
+    /// <summary>Changes the order of a note's photos. The first is its cover.</summary>
+    public void ArrangePhotos(Note note, IReadOnlyList<string> names) => Change([note], n => { if (names.Order().SequenceEqual(n.Photos.Order())) n.SetPhotos([.. names]); });
+
     /// <summary>Deletes photos that no note has any more.</summary>
     public void CleanUpPhotos() => Photos.CleanUp(_notes.Values.SelectMany(n => n.Photos).ToHashSet());
 

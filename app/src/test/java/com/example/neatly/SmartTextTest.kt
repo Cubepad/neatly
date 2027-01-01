@@ -61,4 +61,10 @@ class SmartTextTest {
         assertNull(NaturalTime.parse("today 8am", now)) // already past
         assertEquals("5/12 18:00", at(NaturalTime.parse("Call Sam tomorrow at 6", now, strict = true)))
     }
+
+    @Test fun linesWithOnlyTheLinkAreLeftOffCards() {
+        val url = "https://example.com/a"
+        assertEquals("", RichText.withoutLink("  example.com/a \n", url).trim())
+        assertEquals("Look:\nand $url too", RichText.withoutLink("Look:\n$url\nand $url too", url))
+    }
 }

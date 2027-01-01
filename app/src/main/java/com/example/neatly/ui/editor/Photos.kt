@@ -4,6 +4,9 @@ import android.content.Intent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
@@ -13,59 +16,59 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
-import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.example.neatly.data.ImageStore
+import com.example.neatly.ui.components.ImageRatios
 import com.example.neatly.ui.components.NotePhoto
 import com.example.neatly.ui.components.rememberHaptics
 
 enum class PhotoAction { View, Cover, Earlier, Later, Share, Arrange, Remove }
 
-/** Photos at the top of a note: tap to view, long-press for actions. */
+/**
+ * The first photo right across the top of a note, with the others small in its corner. Tap one to view it, or
+ * long-press for actions. The top bar lies over the first [barHeight] of it.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PhotoStrip(images: List<String>, onAction: (PhotoAction, Int) -> Unit) {
+fun PhotoCover(photos: List<String>, barHeight: Dp, onAction: (PhotoAction, Int) -> Unit) {
     val haptics = rememberHaptics()
+    // While the last photo is being removed, it's still there to shrink away.
+    val kept = remember { arrayOf(photos) }
+    if (photos.isNotEmpty()) kept[0] = photos
+    val images = kept[0]
+    if (images.isEmpty()) return
     var menuFor by remember { mutableStateOf<Int?>(null) }
 
     @Composable
     fun Photo(i: Int, modifier: Modifier) {
         Box(modifier) {
+            // A drawing is shown whole on its paper, under the bar: with its edges cut off it might not make sense.
+            val whole = i == 0 && images[i].startsWith("sk-")
             NotePhoto(
-                images[i], "Photo ${i + 1}. Long-press for options", ContentScale.Crop,
+                images[i], "Photo ${i + 1}. Long-press for options", if (whole) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(if (whole) Modifier.background(SketchPaper).padding(top = barHeight) else Modifier)
                     .combinedClickable(
                         onClick = { haptics.click(); onAction(PhotoAction.View, i) },
                         onLongClick = { haptics.longPress(); menuFor = i },
                     ),
             )
-            if (i == 0 && images.size > 1) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-                ) {
-                    Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Star, null, Modifier.size(12.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Cover", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
             DropdownMenu(menuFor == i, { menuFor = null }, shape = RoundedCornerShape(20.dp)) {
                 @Composable
                 fun item(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, action: PhotoAction) =
@@ -84,23 +87,22 @@ fun PhotoStrip(images: List<String>, onAction: (PhotoAction, Int) -> Unit) {
         }
     }
 
-    if (images.size == 1) {
-        // One photo is shown in its own shape (within reason) rather than cropped to a strip.
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            val ratio = com.example.neatly.ui.components.ImageRatios.get(images[0]) ?: (4f / 3f)
-            val h by animateDpAsState((maxWidth / ratio).coerceIn(180.dp, 440.dp), label = "photo-h")
-            Photo(0, Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(32.dp)))
-        }
-    } else {
-        val state = rememberCarouselState { images.size }
-        HorizontalMultiBrowseCarousel(
-            state = state,
-            preferredItemWidth = 260.dp,
-            itemSpacing = 8.dp,
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            modifier = Modifier.fillMaxWidth().height(240.dp),
-        ) { i ->
-            Photo(i, Modifier.fillMaxSize().maskClip(RoundedCornerShape(32.dp)))
+    val window = LocalWindowInfo.current.containerSize.height
+    val most = with(LocalDensity.current) { window.toDp() } * 0.42f
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // In its own shape within reason, and always with room to write under it.
+        val ratio = ImageRatios.get(images[0]) ?: (4f / 3f)
+        val extra = if (images[0].startsWith("sk-")) barHeight else 0.dp
+        val h by animateDpAsState((maxWidth / ratio + extra).coerceAtLeast(240.dp).coerceIn(150.dp, maxOf(150.dp, minOf(most, 460.dp))), label = "photo-h")
+        Photo(0, Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)))
+        if (images.size > 1) Row(
+            Modifier.align(Alignment.BottomEnd).padding(12.dp).widthIn(max = maxWidth * 0.7f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (i in 1..images.lastIndex) key(images[i]) {
+                val shape = RoundedCornerShape(16.dp)
+                Photo(i, Modifier.size(60.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh).border(2.dp, Color.White, shape).padding(2.dp).clip(RoundedCornerShape(14.dp)))
+            }
         }
     }
 }

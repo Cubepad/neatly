@@ -66,8 +66,8 @@ internal static class SyncCheck
             Check("a see-through one stays a PNG", 0x89, (int)window.Notes.Photos.Read(note.Photos[1])![0]);
             Check("a note with only photos is kept", (false, true), (note.IsBlank, window.Notes.Notes.Contains(note)));
             Check("and is listed as photos", "2 photos", window.Rows.Single(r => r.Note == note).Title);
-            Check("photos are shown", 2, window.Photos.Children.Count);
-            Check("and drawn", true, await Until(() => window.Photos.Children.OfType<Button>().All(b => b.Content is Border { Child: Image { Source: not null } }), 5));
+            Check("photos are shown", 2, window.Photos.Count);
+            Check("and drawn", true, await Until(() => window.PhotosDrawn, 5));
             window.NoteTitle.Text = "Our trip"; e.Load("Two photos"); window.SaveNow();
             await Shot(window.Content, "photos");
             var first = note.Photos[0];
@@ -80,7 +80,9 @@ internal static class SyncCheck
             window.RemovePhoto(note, first);
             Check("removing a photo", (1, false), (note.Photos.Count, note.Photos.Contains(first)));
             window.UndoLast();
-            Check("undo puts it back in its place", (2, 0, 2), (note.Photos.Count, note.Photos.ToList().IndexOf(first), window.Photos.Children.Count));
+            Check("undo puts it back in its place", (2, 0, 2), (note.Photos.Count, note.Photos.ToList().IndexOf(first), window.Photos.Count));
+            window.MakeCover(note, note.Photos[1]); Check("another photo can be the cover", (1, 2), (note.Photos.ToList().IndexOf(first), window.Photos.Count));
+            window.UndoLast(); Check("and that can be undone", 0, note.Photos.ToList().IndexOf(first));
             window.ShowPhoto(note, 0); await Shot(window.Content, "viewer");
             var flip = window.ViewerPane.Children.OfType<FlipView>().Single();
             bool Has(int i) => ((Grid)flip.Items[i]).Children[0] is Image { Source: not null };
@@ -104,7 +106,7 @@ internal static class SyncCheck
                 window.New(false); var one = window.OpenNote!;
                 await window.AddPhotos(one, [async () => Open(await Picture(w, h, clear: false))]);
                 PhotoBox? box = null; Image? shown = null;
-                await Until(() => (box = All<PhotoBox>(window.CardFor(one)).Single()) is { ActualHeight: > 0 } && (shown = All<Image>(box).Single()).ActualHeight > 0, 5);
+                await Until(() => (box = All<PhotoBox>(window.CardFor(one)).Single(b => b.Visibility == Visibility.Visible)) is { ActualHeight: > 0 } && (shown = All<Image>(box).Single()).ActualHeight > 0, 5);
                 await Task.Delay(200);
                 Check($"a {w} by {h} photo fits its card ({box!.ActualWidth:0.#} by {box.ActualHeight:0.#}, photo {shown!.ActualWidth:0.#} by {shown.ActualHeight:0.#})", (true, true), (Math.Abs(box!.ActualWidth / box.ActualHeight / ((double)w / h) - 1) < 0.02, Math.Abs(shown!.ActualWidth - box.ActualWidth) < 3 && Math.Abs(shown.ActualHeight - box.ActualHeight) < 3));
             }
@@ -183,9 +185,9 @@ internal static class SyncCheck
             syncer.TakeChanges(); var changes = syncer.Merge(syncer.Read()); syncer.Write(changes); syncer.Finish(changes);
             Check("a note arrives before its photo", true, await Until(() => window.Notes.Notes.Any(n => n.Title == "Late photo")));
             window.Open(window.Notes.Notes.Single(n => n.Title == "Late photo")); await Until(() => window.Syncing.Report?.PhotosWaiting == 1); await Shot(window.Content, "photo-waiting");
-            Check("and says it's on its way", true, All<TextBlock>(window.Photos).Any(t => t.Text == "This photo hasn't arrived yet"));
+            Check("and says it's on its way", true, window.PhotosSay.Contains("This photo hasn't arrived yet"));
             syncer.Photos(changes);
-            Check("then the photo appears by itself", true, await Until(() => window.Photos.Children.OfType<Button>().Any(b => b.Content is Border { Child: Image { Source: not null } })));
+            Check("then the photo appears by itself", true, await Until(() => window.PhotosDrawn));
 
             other.DeleteForever([fresh]); syncer.Sync();
             Check("deleting the open note elsewhere closes it", true, await Until(() => window.OpenNote?.Title != "Late photo" && window.Notes.Notes.All(n => n.Title != "Late photo")));

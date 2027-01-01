@@ -187,6 +187,7 @@ fun NoteCard(
             .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, primary, shape) else Modifier)
             .combinedClickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick, onLongClick = onLongClick)
     ) {
+        val page = rememberPage(note)
         // With nothing to write under it, the photo fills the card, with the same edge all round.
         val photoOnly = note.images.isNotEmpty() && !note.isSealedShut && note.title.isBlank() && note.content.isBlank() &&
             note.items.none { it.text.isNotBlank() } && (compact || !hasMeta(note, labels))
@@ -229,6 +230,15 @@ fun NoteCard(
                 }
             }
 
+            page?.picture?.let { picture ->
+                PagePicture(
+                    picture,
+                    Modifier.fillMaxWidth().padding(6.dp).aspectRatio(1.91f)
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 10.dp, bottomEnd = 10.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+                )
+            }
+
             if (note.isSealedShut) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
@@ -238,13 +248,15 @@ fun NoteCard(
                 if (!compact) Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) { NoteMetaRow(note, labels) }
             } else if (!photoOnly)
             Column(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (note.images.isEmpty()) 16.dp else 6.dp, bottom = 16.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (note.images.isEmpty() && page?.picture == null) 16.dp else 6.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (note.title.isNotBlank()) {
+                // A note that's only a link is called after the page.
+                val title = note.title.ifBlank { if (page?.bare == true) (if (page.picture != null) page.title else page.host) else "" }
+                if (title.isNotBlank()) {
                     Row(verticalAlignment = Alignment.Top) {
                         Text(
-                            AnnotatedString(note.title).withHighlight(query, highlightColor),
+                            AnnotatedString(title).withHighlight(query, highlightColor),
                             style = MaterialTheme.typography.titleMedium.copy(fontFamily = BricolageTitle),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -258,8 +270,9 @@ fun NoteCard(
 
                 if (note.isChecklist) {
                     ChecklistPreview(note, query, highlightColor, compact)
-                } else if (note.content.isNotBlank()) {
-                    val rendered = remember(note.content, previewLines, rich) { RichText.preview(note.content, previewLines, rich, BricolageTitle) }
+                } else if ((page?.rest ?: note.content).isNotBlank()) {
+                    val text = page?.rest ?: note.content
+                    val rendered = remember(text, previewLines, rich) { RichText.preview(text, previewLines, rich, BricolageTitle) }
                     Text(
                         rendered.withHighlight(query, highlightColor),
                         style = MaterialTheme.typography.bodyMedium,
@@ -269,7 +282,12 @@ fun NoteCard(
                     )
                 }
 
-                if (!compact) NoteMetaRow(note, labels)
+                if (page?.picture != null) {
+                    if (title != page.title) Text(page.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(page.site, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else if (page != null && !compact) PageRow(page)
+
+                if (!compact) NoteMetaRow(note, labels, showLink = page == null)
             }
         }
 
@@ -386,10 +404,10 @@ private fun ChecklistPreview(
 private fun hasMeta(note: Note, labels: Map<Long, Label>) = note.reminderAt != null || note.isTrashed || note.labelIds.any { it in labels }
 
 @Composable
-fun NoteMetaRow(note: Note, labels: Map<Long, Label>) {
+fun NoteMetaRow(note: Note, labels: Map<Long, Label>, showLink: Boolean = true) {
     val now = remember { System.currentTimeMillis() }
     val noteLabels = note.labelIds.mapNotNull { labels[it] }
-    val firstLink = remember(note.content) { if (note.isChecklist) null else RichText.firstLink(note.content) }
+    val firstLink = remember(note.content, showLink) { if (note.isChecklist || !showLink) null else RichText.firstLink(note.content) }
     if (firstLink == null && !hasMeta(note, labels)) return
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -6,6 +6,8 @@ import com.example.neatly.reminders.ReminderScheduler
 import com.example.neatly.security.Vault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -37,8 +39,13 @@ class NotesRepository(private val context: Context, private val open: () -> Neat
 
     fun linkPreviews(urls: List<String>): Flow<List<LinkPreview>> = previewDao.observe(urls)
 
+    val allLinkPreviews: Flow<List<LinkPreview>> = flow { emitAll(previewDao.observeAll()) }.flowOn(Dispatchers.IO)
+
+    /** A note and its card want the same page, and it's only asked for once. */
+    private val reading = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+
     /** Fetches a preview unless we already have a fresh one (failures retry after a day). */
-    suspend fun ensureLinkPreview(url: String) {
+    suspend fun ensureLinkPreview(url: String) = reading.getOrPut(url) { Mutex() }.withLock {
         val existing = previewDao.get(url)
         val stale = existing == null ||
             (existing.failed && System.currentTimeMillis() - existing.fetchedAt > TimeUnit.DAYS.toMillis(1)) ||

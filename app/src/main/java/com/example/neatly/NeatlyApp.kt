@@ -133,7 +133,10 @@ fun NeatlyApp(vm: NeatlyViewModel) {
         return
     }
 
-    CompositionLocalProvider(LocalHapticsEnabled provides settings.haptics) {
+    CompositionLocalProvider(
+        LocalHapticsEnabled provides settings.haptics,
+        com.example.neatly.ui.components.LocalLinkPages provides if (settings.linkPreviews) vm.linkPages else null,
+    ) {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()

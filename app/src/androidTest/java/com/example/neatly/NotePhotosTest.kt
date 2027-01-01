@@ -260,8 +260,10 @@ class NotePhotosTest {
         val names = listOf(photo(Color.RED), photo(Color.GREEN), photo(Color.BLUE))
         val bytes = names.map { ImageStore.read(app, it) }
         val a = note("First", names[0], names[1]); val b = note("Second", names[2], names[0])
+        val before = repo.allNotes.first().map { it.id }
         assertEquals("2 notes merged", doing { merge(listOf(b, a)) })
-        val merged = repo.allNotes.first().single { it.images.size == 3 }
+        val merged = repo.allNotes.first().single { it.id !in before }
+        assertEquals(3, merged.images.size)
         assertTrue(merged.images.none { it in names })
         assertReadableWhileClosed(merged, *bytes.toTypedArray())
     }

@@ -38,6 +38,9 @@ interface LinkPreviewDao {
     @Query("SELECT * FROM link_previews WHERE url IN (:urls)")
     fun observe(urls: List<String>): Flow<List<LinkPreview>>
 
+    @Query("SELECT * FROM link_previews")
+    fun observeAll(): Flow<List<LinkPreview>>
+
     @Query("SELECT * FROM link_previews WHERE url = :url")
     suspend fun get(url: String): LinkPreview?
 
@@ -51,6 +54,9 @@ interface LinkPreviewDao {
  */
 object LinkFetcher {
     private const val MAX_BYTES = 400_000
+
+    /** Says nothing about you or your phone. Some sites refuse anything that doesn't say what it is. */
+    const val USER_AGENT = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Mobile LinkPreview"
 
     suspend fun fetch(url: String): LinkPreview = withContext(Dispatchers.IO) {
         runCatching { fetchInternal(url) }.getOrElse { LinkPreview(url, failed = true) }
@@ -84,7 +90,7 @@ object LinkFetcher {
                 connectTimeout = 6_000
                 readTimeout = 6_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Mobile LinkPreview")
+                setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "text/html,application/xhtml+xml;q=0.9,image/*;q=0.8")
             }
             val code = conn.responseCode
