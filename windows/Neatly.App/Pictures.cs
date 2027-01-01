@@ -78,12 +78,33 @@ internal static class Pictures
             shop.SetIndent(shop.Items[3], 1); (shop.Items[2].Due, shop.Items[4].Due) = (now.AddDays(1), now.AddDays(-1));
             shop.InsertItem(5).Text = "Olive oil, the good one from the market if they still have it"; shop.Items[5].Due = now.AddDays(12); store.Save(shop);
             window.BuildNav(); window.SaveNow(); window.New(false); window.Trash(window.OpenNote!); // Shows everything above.
+            if (Want("screens") || part == "remind")
+            {
+                foreach (var set in (bool[])[false, true])
+                {
+                    store.SetReminder(trip, set ? NoteStore.Now + 90_000_000 : null, set ? "daily" : "none"); window.SaveNow(); window.Open(trip);
+                    var ask = window.RemindMe(trip); ask.Hide(); await Task.Delay(400);
+                    // Inside the window for a moment, because nothing that's open over it can be pictured while the PC is locked.
+                    var inside = (ScrollViewer)ask.Content; ask.Content = null;
+                    var panel = new Grid { Padding = new(16), Children = { inside }, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                    ((Panel)root).Children.Add(panel); Canvas.SetZIndex(panel, 99); Grid.SetRowSpan(panel, 9); Grid.SetColumnSpan(panel, 9);
+                    ((StackPanel)inside.Content).Children.OfType<Expander>().First().IsExpanded = set;
+                    foreach (var dark in (bool[])[false, true]) { root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light; await Task.Delay(500); await Take(panel, Path.Combine(to, $"remind{(set ? "-set" : "")}{(dark ? "-dark" : "")}.png")); }
+                    root.RequestedTheme = ElementTheme.Light; ((Panel)root).Children.Remove(panel);
+                }
+                store.SetReminder(trip, null);
+            }
             if (Want("film")) await Film(window, to, trip, shop, lake, paint);
             if (Want("screens")) {
             window.Open(trip); await Both("note");
             window.Open(shop); await Both("list");
             window.StartDrag(shop, window.ItemAt(0), window.ItemTop(0)); window.DragTo(window.ItemTop(0) + 90); await Both("list-drag"); window.LetGo();
             var menu = window.PickDue(shop, window.ItemAt(0)); await Task.Delay(500); await Take((FrameworkElement)menu.Content, Path.Combine(to, "list-due.png")); menu.Hide();
+            long In(double hours) => NoteStore.Now + (long)(hours * 3_600_000);
+            store.SetReminder(lake, In(-3)); store.SetReminder(trip, In(0.5)); store.SetReminder(shop, In(20), "weekly"); store.SetReminder(paint, In(90)); window.Open(trip); window.GoToReminders(); window.GoHome();
+            window.Open(shop); await Both("reminder");
+            window.GoToReminders(); await Both("reminders"); window.GoHome();
+            foreach (var n in (Note[])[lake, trip, shop, paint]) store.SetReminder(n, null);
             window.Open(lake); await Both("photo");
             window.Open(paint); await Shot("done");
             window.ShowSync(true); await Both("sync"); window.ShowSync(false);

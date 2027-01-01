@@ -245,13 +245,30 @@ internal sealed class SyncRunner
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            _place!.StopWith(limit.Token);
-            var syncer = Syncer.Resume(_store, _place.Files, Version)!;
-            syncer.TakeChanges();
-            var changes = syncer.Merge(syncer.Read());
-            try { syncer.Write(changes); } finally { syncer.Finish(changes); }
-            syncer.Photos(changes, limit.Token);
+            All(_store, _place!, limit.Token, photos: true);
         }
-        catch (Exception e) when (e is SyncStoppedException or UnreachableException or OperationCanceledException || MainWindow.IsStorageError(e)) { /* The next start carries on. */ }
+        catch (Exception e) when (IsSyncError(e)) { /* The next start carries on. */ }
+    }
+
+    private static bool IsSyncError(Exception e) => e is SyncStoppedException or UnreachableException or OperationCanceledException || MainWindow.IsStorageError(e);
+
+    private static void All(NoteStore store, SyncPlace place, CancellationToken stop, bool photos)
+    {
+        place.StopWith(stop);
+        if (Syncer.Resume(store, place.Files, Version) is not { } syncer) return;
+        syncer.TakeChanges();
+        var changes = syncer.Merge(syncer.Read());
+        try { syncer.Write(changes); } finally { syncer.Finish(changes); }
+        if (photos) syncer.Photos(changes, stop);
+    }
+
+    /// <summary>Syncs once without a window, if syncing is on, giving up after a while. The photos wait for the window.</summary>
+    public static void Once(NoteStore store, Preferences prefs, TimeSpan most, CancellationToken stop)
+    {
+        if (SyncPlace.Load(prefs) is not { } place) return;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(most);
+        try { All(store, place, limit.Token, photos: false); }
+        catch (Exception e) when (IsSyncError(e)) { /* The window carries on, and says if something's wrong. */ }
     }
 }

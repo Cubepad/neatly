@@ -57,6 +57,11 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     public Visibility HasItems { get; private set; }
     public Visibility HasPreview { get; private set; }
     public Visibility Pinned { get; private set; }
+    /// <summary>When its reminder is, with a bell, or two arrows if it repeats.</summary>
+    public string Reminder { get; private set; } = "";
+    public string ReminderIcon => Note.Repeat == Repeats.None ? "\uEA8F" : "\uE8EE";
+    public Visibility HasReminder { get; private set; }
+    public Visibility HasLateReminder { get; private set; }
     public Brush? Fill { get; private set; }
     public Visibility HasPhoto => Note.Photos.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -110,7 +115,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     public void ForgetPhoto() => _photoName = null;
 
     /// <summary>Screen readers read this out for the row.</summary>
-    public override string ToString() => string.Join(", ", ((IEnumerable<string>)[Title, Pinned == Visibility.Visible ? "pinned" : "", Preview, _left, _count, When, .. _labels]).Where(s => s.Length > 0));
+    public override string ToString() => string.Join(", ", ((IEnumerable<string>)[Title, Pinned == Visibility.Visible ? "pinned" : "", Reminder.Length > 0 ? "reminder " + Reminder : "", Preview, _left, _count, When, .. _labels]).Where(s => s.Length > 0));
     private List<(string, bool Checked, int Indent, string Due, bool Late)> _items = [];
     private string _left = "", _count = "";
     private List<string> _labels = [];
@@ -142,8 +147,11 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
         var labels = Note.LabelIds.Select(l => store.LabelById(l)?.Name).OfType<string>().ToList();
         if (!labels.SequenceEqual(_labels) || _most != Look.Labels) { (_labels, _most) = (labels, Look.Labels); Labels = labels.Count > _most ? [labels[0], $"+{labels.Count - 1}"] : [.. labels]; }
-        HasText = Note.Photos.Count > 0 && Note.Title.Trim().Length == 0 && body.Trim().Length == 0 && written.Count == 0 && labels.Count == 0 && !Note.IsTrashed ? Visibility.Collapsed : Visibility.Visible;
+        HasText = Note.Photos.Count > 0 && Note.Title.Trim().Length == 0 && body.Trim().Length == 0 && written.Count == 0 && labels.Count == 0 && !Note.IsTrashed && Note.ReminderAt == null ? Visibility.Collapsed : Visibility.Visible;
         HasPreview = Preview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Reminder = Note is { IsTrashed: false, ReminderAt: { } when } ? Times.Reminder(when) : "";
+        var late = Note.ReminderAt < NoteStore.Now;
+        (HasReminder, HasLateReminder) = (Reminder.Length > 0 && !late ? Visibility.Visible : Visibility.Collapsed, Reminder.Length > 0 && late ? Visibility.Visible : Visibility.Collapsed);
         Pinned = Note.IsPinned ? Visibility.Visible : Visibility.Collapsed;
         Fill = Palette.Brush(Note.Color, dark) ?? Palette.Theme("CardBrush", dark);
         PropertyChanged?.Invoke(this, new(null));
@@ -159,6 +167,23 @@ internal static class Times
 
     /// <summary>The same inside a sentence, where "today" has a small letter.</summary>
     public static string DueInLine(DateOnly day) => DaysUntil(day) is >= -1 and <= 1 ? Due(day).ToLower() : Due(day);
+
+    public static DateTime Here(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(ms, 0, 253_402_300_799_999)).LocalDateTime;
+
+    /// <summary>"Tomorrow, 09:00". The same as reminderLabel on Android.</summary>
+    public static string Reminder(long ms) => $"{ReminderDay(ms)}, {Here(ms):t}";
+    public static string ReminderDay(long ms)
+    {
+        var at = Here(ms);
+        return DaysUntil(DateOnly.FromDateTime(at)) switch { 0 => "Today", 1 => "Tomorrow", -1 => "Yesterday", >= 2 and <= 5 => $"{at:ddd}", _ => at.Year == DateTime.Now.Year ? $"{at:MMM d}" : $"{at:MMM d, yyyy}" };
+    }
+
+    /// <summary>"tomorrow at 09:00", inside a sentence.</summary>
+    public static string ReminderInLine(long ms)
+    {
+        var day = ReminderDay(ms);
+        return (DaysUntil(DateOnly.FromDateTime(Here(ms))) is >= -1 and <= 1 ? day.ToLower() : day) + $" at {Here(ms):t}";
+    }
 
     /// <summary>The same as greeting() on Android.</summary>
     public static string Greeting => DateTime.Now.Hour switch { >= 5 and <= 11 => "Good morning", >= 12 and <= 16 => "Good afternoon", >= 17 and <= 21 => "Good evening", _ => "Late night thoughts" };

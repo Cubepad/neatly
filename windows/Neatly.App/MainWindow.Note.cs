@@ -69,6 +69,7 @@ public sealed partial class MainWindow
             BuildNav();
         }
         SayConflicts(report);
+        if (report.ChangedNotes.Count > 0) CheckReminders();
         if (report.ChangedNotes.Count == 0 && !report.LabelsChanged) return;
         if (note != null && report.ChangedNotes.Contains(note.Id))
         {
@@ -168,7 +169,7 @@ public sealed partial class MainWindow
     {
         CatchUp();
         _saveTimer.Stop();
-        if (_note is not { Dirty: true } note) return;
+        if (_note is not { Dirty: true } note) { if (_note != null) ShowStatus(_note); return; } // Something else may have saved it.
         if (Try(() => Store.Save(note))) { Refresh(); ShowState(); }
         else Status.Text = "Not saved";
     }
@@ -183,7 +184,7 @@ public sealed partial class MainWindow
             if (b is AppBarButton a) a.Label = name; else if (b is AppBarToggleButton t) t.Label = name;
             ToolTipService.SetToolTip((DependencyObject)b, name);
         }
-        foreach (var e in (UIElement[])[PinButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton]) Show(e, !n.IsTrashed);
+        foreach (var e in (UIElement[])[PinButton, RemindButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton]) Show(e, !n.IsTrashed);
         Show(RestoreButton, n.IsTrashed);
         foreach (var e in (UIElement[])[SortItemsButton, UntickButton, ClearButton, ListSeparator]) Show(e, n.IsChecklist && !n.IsTrashed);
         Actions.OverflowButtonVisibility = n.IsTrashed ? CommandBarOverflowButtonVisibility.Collapsed : CommandBarOverflowButtonVisibility.Auto;
@@ -193,10 +194,32 @@ public sealed partial class MainWindow
         Name(DeleteButton, n.IsTrashed ? "Delete forever" : "Move to trash");
         var labels = n.LabelIds.Select(l => Store.LabelById(l)?.Name).OfType<string>().ToList();
         NoteLabels.ItemsSource = labels;
+        ShowReminder(n);
         Show(NoteLabels, labels.Count > 0);
+        Show(NoteMarks, labels.Count > 0 || n.ReminderAt != null);
         ShowProgress();
-        Status.Text = n.IsTrashed ? "In the trash. Restore it to make changes." : n.Dirty && !n.IsBlank ? "Saving\u2026" : n.IsBlank ? "" : "Edited " + Times.Relative(n.UpdatedAt);
+        ShowStatus(n);
         Tint(blend);
+    }
+
+    private void ShowStatus(Note n)
+    {
+        var edited = "Edited " + Times.Relative(n.UpdatedAt);
+        // Beside the notes there isn't always room for the whole sentence.
+        Status.Text = n.IsTrashed ? "In the trash. Restore it to make changes." : n.Dirty && !n.IsBlank ? "Saving\u2026" : n.IsBlank ? "" : _narrowBar ? char.ToUpper(edited[7]) + edited[8..] : edited;
+        ToolTipService.SetToolTip(Status, n.IsTrashed || n.IsBlank ? null : edited);
+    }
+
+    private bool _narrowBar;
+    /// <summary>With little room, Archive goes under the three dots.</summary>
+    private void OnNoteBarSize(object sender, SizeChangedEventArgs e)
+    {
+        var narrow = e.NewSize.Width < 560;
+        if (narrow == _narrowBar) return;
+        _narrowBar = narrow;
+        if (narrow) { Actions.PrimaryCommands.Remove(ArchiveButton); Actions.SecondaryCommands.Insert(Actions.SecondaryCommands.IndexOf(DuplicateButton), ArchiveButton); }
+        else { Actions.SecondaryCommands.Remove(ArchiveButton); Actions.PrimaryCommands.Insert(Actions.PrimaryCommands.IndexOf(RestoreButton), ArchiveButton); }
+        if (_note != null) ShowStatus(_note);
     }
 
     private void ShowProgress()

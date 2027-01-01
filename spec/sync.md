@@ -280,6 +280,6 @@ Everything here is built in both apps: `windows/Neatly.Core/Sync/` and `app/.../
 
 Not done:
 
-- Windows keeps reminders but doesn't show them, and has no locked notes.
+- Windows has no locked notes.
 - "After a day, tell the person" about a file that won't open appears on the Sync screen only.
 - Google sync has been tried between a real phone and a Windows PC. Folder sync has only been tried with an Android emulator, copying the folder by hand, and not with Syncthing itself.

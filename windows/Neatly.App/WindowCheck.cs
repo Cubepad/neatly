@@ -56,9 +56,62 @@ internal static class WindowCheck
         try
         {
             var first = window;
-            if (part != "large") await Everyday(); else { window = Start(); e = window.TextEditor; }
-            if (part != "everyday") await Large();
+            if (part is not ("large" or "reminders")) await Everyday(); else { window = Start(); e = window.TextEditor; }
+            if (part is not ("large" or "everyday")) await Reminders();
+            if (part is not ("everyday" or "reminders")) await Large();
             window.RequestClose(); first.RequestClose(); // The app ends with its last window, so that one stays until now.
+
+            async Task Reminders()
+            {
+                var shown = new List<string>(); Reminding.Shown = (title, text) => shown.Add(title + "|" + text.ReplaceLineEndings("/"));
+                string Cards() => string.Join(", ", window.Cards.Select(c => c is RowGroup g ? "[" + g + "]" : ((NoteRow)c).Title));
+                if (window != first) window.RequestClose(); window = Start(); e = window.TextEditor; await Task.Delay(300);
+                var store = window.Notes!;
+                window.New(false); window.NoteTitle.Text = "Call Sam"; await Settle(); e.Box.Focus(FocusState.Programmatic); await Type("about the key\nand the van"); window.SaveNow();
+                var sam = window.OpenNote!; var hour = NoteStore.Now + 3_600_000;
+                window.SetReminder(sam, hour, "none"); await Settle();
+                Check("a reminder is set", ((long?)hour, true), (sam.ReminderAt, window.Said.StartsWith("Reminder set for ")));
+                Check("and it's on the note, its card and above the list", (true, true, 1), (window.ReminderText == Times.Reminder(hour), window.Rows.Single(r => r.Note == sam).Reminder == Times.Reminder(hour), window.Coming.Children.Count));
+                window.SetReminder(sam, NoteStore.Now - 60_000, "none"); Check("a time that has passed isn't taken", ((long?)hour, "That time has already passed"), (sam.ReminderAt, window.Said));
+
+                window.New(true); window.NoteTitle.Text = "Pack"; await Settle(); window.OpenNote!.Items[0].Text = "Tent"; window.OpenNote.InsertItem(1).Text = "Stove"; window.OpenNote.Items[1].Checked = true; window.SaveNow();
+                var pack = window.OpenNote; window.SetReminder(pack, NoteStore.Now + 1200, "daily"); window.SetReminder(sam, NoteStore.Now + 1500, "none");
+                await Task.Delay(2600);
+                Check("both go off on time, once, with what's left to do", "Pack|\u25CB Tent, Call Sam|about the key/and the van", string.Join(", ", shown));
+                Check("the one that repeats is set for tomorrow", "Tomorrow", Times.ReminderDay(pack.ReminderAt!.Value));
+                window.GoToReminders(); await Settle();
+                Check("Reminders puts them by day", "[Overdue, 1], Call Sam, [Tomorrow, 1], Pack", Cards());
+                window.Choices.RemindersShowText = false; shown.Clear();
+                window.Follow(Link.In($"\"C:\\x\\Neatly.exe\" \"neatly:snooze/{sam.Id}/10\"")!); await Settle();
+                Check("snoozing moves it ten minutes on", true, Math.Abs(sam.ReminderAt!.Value - NoteStore.Now - 600_000) < 5000);
+                store.SetReminder(sam, NoteStore.Now + 900); await Task.Delay(1800);
+                Check("it can keep quiet about what the note says", "Reminder|Open Neatly to see the note.", string.Join(", ", shown));
+                window.Follow(Link.In("neatly:done/" + sam.Id)!); await Settle();
+                Check("done takes it away", ((long?)null, "[Tomorrow, 1], Pack"), ((long?)sam.ReminderAt, Cards()));
+                window.Follow(Link.In("neatly:note/" + sam.Id)!); await Settle(); Check("clicking one opens its note", sam, window.OpenNote);
+                Check("nothing else is taken for a link", "", string.Join(", ", ((string[])["neatly:note/../x", "neatly:delete/" + sam.Id, "--data \\\\x", "neatly:done/" + sam.Id + "ff", ""]).Select(Link.In).OfType<Link>()));
+
+                // In your own words.
+                e.Box.Focus(FocusState.Programmatic); await At(0, 0); await Type("Ring back friday at 9\n"); window.SaveNow();
+                var choices = window.RemindMe(sam); await Task.Delay(400);
+                var inside = (Microsoft.UI.Xaml.Controls.StackPanel)((Microsoft.UI.Xaml.Controls.ScrollViewer)choices.Content).Content;
+                var names = inside.Children.OfType<Microsoft.UI.Xaml.Controls.Button>().Select(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b)).ToList();
+                Check("a time written in the note is offered", 1, names.Count(n => n.StartsWith("From your note, ") && n.EndsWith($"{DateTime.Today.AddHours(9):t}")));
+                var typed = (Microsoft.UI.Xaml.Controls.StackPanel)inside.Children.First(c => c is Microsoft.UI.Xaml.Controls.StackPanel { Children: [Microsoft.UI.Xaml.Controls.TextBox, ..] });
+                var said = (Microsoft.UI.Xaml.Controls.TextBlock)typed.Children[1];
+                ((Microsoft.UI.Xaml.Controls.TextBox)typed.Children[0]).Text = "every day at 7pm"; await Settle(); Check("it says when that is as you type", true, said.Text.EndsWith($"{DateTime.Today.AddHours(19):t}, every day"));
+                ((Microsoft.UI.Xaml.Controls.TextBox)typed.Children[0]).Text = "whenever"; await Settle(); Check("or that it doesn't know", true, said.Text.StartsWith("Not sure")); choices.Hide();
+
+                // Closed when one is due, then started by Windows.
+                shown.Clear(); window.Choices.RemindersShowText = true; window.SetReminder(pack, NoteStore.Now + 1500, "weekly"); window.SetReminder(sam, null, "none");
+                var folder = folders[^1]; window.RequestClose(); await Task.Delay(1800);
+                Away.Run(folder, null); Check("one that's due while it's closed is shown", "Pack|\u25CB Tent", string.Join(", ", shown));
+                Away.Run(folder, null); Away.Run(folder, new(Link.Snooze, pack.Id, 10)); Check("only once", 1, shown.Count);
+                window = Start(folder); e = window.TextEditor; await Task.Delay(300);
+                Check("and a week later again", 7, Times.DaysUntil(DateOnly.FromDateTime(Times.Here(window.Notes!.NoteById(pack.Id)!.ReminderAt!.Value))));
+                window.RequestClose(); window = Start(folder); e = window.TextEditor; Check("the app opens again straight after", 2, window.Notes!.Notes.Count);
+                Reminding.Shown = null;
+            }
 
             async Task Everyday()
             {

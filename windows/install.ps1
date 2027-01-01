@@ -7,6 +7,10 @@ $app = Join-Path $env:LOCALAPPDATA 'Programs\Neatly' # The notes are in %LOCALAP
 $exe = Join-Path $app 'Neatly.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Neatly.lnk'
 $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Neatly'
+# For reminders: whose notifications they are, and what opens when you click one. Neatly itself adds the task, when there's something to remind you of.
+$sender = 'HKCU:\Software\Classes\AppUserModelId\Cubepad.Neatly'
+$opens = 'HKCU:\Software\Classes\neatly'
+$task = 'Neatly reminders'
 
 function Assert-Closed {
     if (Get-Process Neatly -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) { throw 'Neatly is open. Close it, then run this again.' }
@@ -20,7 +24,9 @@ function Remove-App([string]$folder) {
 if ($Uninstall) {
     Assert-Closed
     Set-Location $env:TEMP
+    Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
     Remove-App $app
+    foreach ($key in $sender, $opens) { if (Test-Path $key) { Remove-Item $key -Recurse } }
     if (Test-Path $shortcut) { Remove-Item $shortcut }
     if (Test-Path $entry) { Remove-Item $entry -Recurse }
     Write-Host 'Neatly is uninstalled. Your notes are still in' (Join-Path $env:LOCALAPPDATA 'Neatly')
@@ -59,5 +65,13 @@ $values = @{ DisplayName = 'Neatly'; DisplayIcon = "$exe,0"; DisplayVersion = ('
 foreach ($name in $values.Keys) { Set-ItemProperty $entry $name $values[$name] }
 $size = [int]((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1KB)
 foreach ($pair in @(@('EstimatedSize', $size), @('NoModify', 1), @('NoRepair', 1))) { Set-ItemProperty $entry $pair[0] $pair[1] -Type DWord }
+
+New-Item $sender -Force | Out-Null
+Set-ItemProperty $sender 'DisplayName' 'Neatly'
+Set-ItemProperty $sender 'IconUri' (Join-Path $app 'Assets\Logo.png')
+New-Item "$opens\shell\open\command" -Force | Out-Null
+Set-ItemProperty $opens '(default)' 'URL:Neatly'
+Set-ItemProperty $opens 'URL Protocol' ''
+Set-ItemProperty "$opens\shell\open\command" '(default)' "`"$exe`" `"%1`""
 
 Write-Host "Neatly $($values.DisplayVersion) is installed. Look for it in the Start menu."

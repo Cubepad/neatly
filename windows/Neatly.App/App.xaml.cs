@@ -14,10 +14,7 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Neatly");
-        var cli = Environment.GetCommandLineArgs()[1..];
-        // Keep test notes away from real ones: --data <folder>
-        if (cli is ["--data", var other, .. var rest]) (folder, cli) = (Path.GetFullPath(other), rest);
+        var (folder, cli) = Program.NotesFolder(Environment.GetCommandLineArgs()[1..]);
 #if DEBUG
         if (cli is ["--check", "google", var results]) { await GoogleCheck.Run(w => _window = w, results); return; }
         if (cli is ["--check", "sync", var log]) { await SyncCheck.Run(w => _window = w, log); return; }
@@ -25,7 +22,7 @@ public partial class App : Application
         if (cli is ["--check", var file, var report, .. var only]) { await WindowCheck.Run(w => _window = w, file, report, only.FirstOrDefault() ?? ""); return; }
 #endif
         // Opening the app again shows the window that's already open.
-        var main = AppInstance.FindOrRegisterForKey(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(folder.ToUpperInvariant()))));
+        var main = AppInstance.FindOrRegisterForKey(Program.KeyOf(folder));
         if (!main.IsCurrent)
         {
             _ = AllowSetForegroundWindow(main.ProcessId);
@@ -34,8 +31,13 @@ public partial class App : Application
             return;
         }
         _window = new MainWindow(folder);
-        main.Activated += (_, _) => _window.DispatcherQueue.TryEnqueue(_window.ComeForward);
+        main.Activated += (_, e) =>
+        {
+            var link = (e.Data as Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs)?.Arguments is { } text ? Link.In(text) : null;
+            _window.DispatcherQueue.TryEnqueue(() => { if (link is null or { Action: Link.Open }) _window.ComeForward(); if (link != null) _window.Follow(link); });
+        };
         _window.Activate();
-        if (cli.Length > 0 && File.Exists(cli[0])) await _window.RestoreBackup(cli[0]);
+        if (cli.Length > 0 && Link.In(cli[0]) is { } asked) _window.Follow(asked);
+        else if (cli.Length > 0 && File.Exists(cli[0])) await _window.RestoreBackup(cli[0]);
     }
 }

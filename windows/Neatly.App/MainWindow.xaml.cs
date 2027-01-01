@@ -18,7 +18,7 @@ namespace NeatlyApp;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
-    private enum Section { Notes, Archive, Trash, Label }
+    private enum Section { Notes, Reminders, Archive, Trash, Label }
     private enum Sort { Edited, Created, Title }
 
     private readonly NoteStore? _store;
@@ -31,7 +31,7 @@ public sealed partial class MainWindow : Window
     private List<object> _all = [];
     private int _room = Batch;
     private const int Batch = 24;
-    private readonly NavigationViewItem _notesItem = Item("Notes", "\uE70B"), _archiveItem = Item("Archive", "\uE7B8"), _trashItem = Item("Trash", "\uE74D"), _newLabelItem = Item("New label", "\uE710");
+    private readonly NavigationViewItem _notesItem = Item("Notes", "\uE70B"), _remindersItem = Item("Reminders", "\uEA8F"), _archiveItem = Item("Archive", "\uE7B8"), _trashItem = Item("Trash", "\uE74D"), _newLabelItem = Item("New label", "\uE710");
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private Section _section;
     private string? _label;
@@ -52,6 +52,11 @@ public sealed partial class MainWindow : Window
     internal SyncRunner Syncing => _sync;
     internal SyncPage SyncView => Sync;
     internal StackPanel Photos => PhotoStrip;
+    internal IReadOnlyList<object> Cards => _all;
+    internal StackPanel Coming => ComingUpCards;
+    internal string ReminderText => ReminderChip.Visibility == Visibility.Visible ? ReminderChipText.Text : "";
+    internal void GoHome() { Go(Section.Notes); BuildNav(); }
+    internal void GoToReminders() { Go(Section.Reminders); BuildNav(); }
     internal string Said => Toast.Message;
 
     public MainWindow(string folder)
@@ -69,7 +74,7 @@ public sealed partial class MainWindow : Window
         ToolRow.SizeChanged += OnToolsFirstShown;
         try
         {
-            _store = NoteStore.Open(folder, new WindowsKeyProtector());
+            _store = Reminding.OpenStore(folder);
             _store.TrashDays = _settings.TrashDays;
             _sync = new(this, _store, _prefs);
             if (!_sync.On) _store.PurgeTrash(); // Otherwise sync does it, because another device may keep them longer.
@@ -129,6 +134,7 @@ public sealed partial class MainWindow : Window
         OpenFirst();
         if (Store.Unreadable > 0) Tell(InfoBarSeverity.Warning, $"{Store.Unreadable} of your notes or labels are damaged and can't be shown. They haven't been changed.");
         try { Store.CleanUpPhotos(); } catch (Exception e) when (IsStorageError(e)) { /* Next time. */ }
+        StartReminders(folder);
         _ = _sync.Run();
     }
 
@@ -189,6 +195,7 @@ public sealed partial class MainWindow : Window
         _prefs.Save();
         AppWindow.Hide(); // Sync can take a moment to write the last changes.
         _sync.Close();
+        StopReminders();
         Store.Dispose();
     }
 
@@ -270,7 +277,7 @@ public sealed partial class MainWindow : Window
         _refreshing = true;
         Nav.MenuItems.Clear();
         _newLabelItem.SelectsOnInvoked = false;
-        foreach (var i in (object[])[_notesItem, _archiveItem, _trashItem, new NavigationViewItemSeparator()]) Nav.MenuItems.Add(i);
+        foreach (var i in (object[])[_notesItem, _remindersItem, _archiveItem, _trashItem, new NavigationViewItemSeparator()]) Nav.MenuItems.Add(i);
         foreach (var label in Store.Labels)
         {
             var item = Item(label.Name, "\uE8EC");
@@ -285,6 +292,7 @@ public sealed partial class MainWindow : Window
         Nav.MenuItems.Add(_newLabelItem);
         Nav.SelectedItem = _page == Sync ? SyncItem : _page == Options ? Nav.SettingsItem : _section switch
         {
+            Section.Reminders => _remindersItem,
             Section.Archive => _archiveItem,
             Section.Trash => _trashItem,
             Section.Label => Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as Label)?.Id == _label) ?? _notesItem,
@@ -298,7 +306,7 @@ public sealed partial class MainWindow : Window
         if (_refreshing || e.SelectedItem is not NavigationViewItem item) return;
         ShowPage(e.IsSettingsSelected ? Options : item == SyncItem ? Sync : null);
         if (_page != null) return;
-        var (section, label) = item == _archiveItem ? (Section.Archive, null) : item == _trashItem ? (Section.Trash, null)
+        var (section, label) = item == _remindersItem ? (Section.Reminders, null) : item == _archiveItem ? (Section.Archive, null) : item == _trashItem ? (Section.Trash, null)
             : item.Tag is Label l ? (Section.Label, l.Id) : (Section.Notes, (string?)null);
         Go(section, label);
         OpenFirst();
@@ -380,6 +388,7 @@ public sealed partial class MainWindow : Window
     private bool InSection(Note n) => _section switch
     {
         Section.Notes => !n.IsTrashed && !n.IsArchived,
+        Section.Reminders => n.ReminderAt != null && !n.IsTrashed,
         Section.Archive => n.IsArchived && !n.IsTrashed,
         Section.Trash => n.IsTrashed,
         _ => !n.IsTrashed && n.LabelIds.Contains(_label!),
@@ -392,6 +401,7 @@ public sealed partial class MainWindow : Window
         var found = Store.Notes.Where(n => InSection(n) && ((type is < 1 || n.IsChecklist == (type == 2)) && Store.Matches(n, Search.Text)
             || n == _note && _rows.TryGetValue(n, out var row) && _shown.Contains(row))); // Don't pull the open note out from under the cursor.
         IEnumerable<Note> sorted = _section == Section.Trash ? found.OrderByDescending(n => n.TrashedAt)
+            : _section == Section.Reminders ? found.OrderBy(n => n.ReminderAt)
             : SortBy == Sort.Edited ? found.OrderByDescending(n => n.UpdatedAt)
             : SortBy == Sort.Created ? found.OrderByDescending(n => n.CreatedAt)
             : found.OrderBy(n => string.IsNullOrWhiteSpace(n.Title) ? n.Content : n.Title, StringComparer.CurrentCultureIgnoreCase);
@@ -410,7 +420,7 @@ public sealed partial class MainWindow : Window
             afresh |= NoteList.ItemsSource == null;
             var pinned = _section is Section.Notes or Section.Label ? wanted.TakeWhile(r => r.Note.IsPinned).Count() : 0;
             (_pinned.Count, _others.Count) = (pinned, wanted.Count - pinned);
-            _all = pinned == 0 ? [.. wanted] : pinned == wanted.Count ? [_pinned, .. wanted] : [_pinned, .. wanted[..pinned], _others, .. wanted[pinned..]];
+            _all = _section == Section.Reminders ? ByDay(wanted) : pinned == 0 ? [.. wanted] : pinned == wanted.Count ? [_pinned, .. wanted] : [_pinned, .. wanted[..pinned], _others, .. wanted[pinned..]];
             _shown = wanted;
             if (afresh) (_cards, _room) = ([], Batch);
             if (_note != null && _all.FindIndex(c => c is NoteRow r && r.Note == _note) is var place && place < 400) _room = Math.Max(_room, place + 6); // Further down than that, finding it isn't worth the wait.
@@ -421,21 +431,23 @@ public sealed partial class MainWindow : Window
         }
         if (afresh || !wanted.SequenceEqual(_shown)) Glide(Fill); else Fill();
 
-        SectionTitle.Text = _section switch { Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "" };
+        SectionTitle.Text = _section switch { Section.Reminders => "Reminders", Section.Archive => "Archive", Section.Trash => "Trash", Section.Label => Store.LabelById(_label!)?.Name ?? "", _ => "" };
         ShowGreeting();
+        ShowComingUp();
         SectionNote.Text = _section == Section.Notes ? $"{DateTime.Now:dddd}, {DateTime.Now:M}" : wanted.Count == 1 ? "1 note" : $"{wanted.Count} notes";
         TrashBanner.Visibility = _section == Section.Trash && wanted.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        SortButton.Visibility = _section == Section.Trash ? Visibility.Collapsed : Visibility.Visible;
+        SortButton.Visibility = _section is Section.Trash or Section.Reminders ? Visibility.Collapsed : Visibility.Visible;
         var wasEmpty = ListEmpty.Visibility == Visibility.Visible;
         ListEmpty.Visibility = wanted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (wanted.Count == 0 && !wasEmpty) Motion.Enter(ListEmpty, 16);
         (EmptyTitle.Text, EmptyText.Text) = Store.Notes.Count == 0 ? ("Write your first note", "It saves itself as you type.") : ("Nothing open", "Pick a note from the list, or start a new one.");
-        ListEmptyIcon.Glyph = Search.Text.Trim().Length > 0 ? "\uE721" : _section switch { Section.Archive => "\uE7B8", Section.Trash => "\uE74D", Section.Label => "\uE8EC", _ => "\uE70F" };
+        ListEmptyIcon.Glyph = Search.Text.Trim().Length > 0 ? "\uE721" : _section switch { Section.Reminders => "\uEA8F", Section.Archive => "\uE7B8", Section.Trash => "\uE74D", Section.Label => "\uE8EC", _ => "\uE70F" };
         (ListEmptyTitle.Text, ListEmptyText.Text) =
             Search.Text.Trim() is { Length: > 0 } q ? ("Nothing matches", $"No notes here contain \u201C{q}\u201D. Try a different word.")
             : Types.Items.IndexOf(Types.SelectedItem) == 2 ? ("No lists yet", "Press Ctrl+Shift+N to start a checklist.")
             : _section switch
             {
+                Section.Reminders => ("No reminders", "Open a note and use the bell to be reminded of it."),
                 Section.Archive => ("Archive is empty", "Archive a note to keep it out of the way without deleting it."),
                 Section.Trash => ("Trash is empty", $"Deleted notes wait here for {Store.TrashDays} days before they're gone."),
                 Section.Label => ("No notes here yet", "New notes you make here get this label automatically."),
@@ -630,12 +642,14 @@ public sealed partial class MainWindow : Window
     internal void New(bool checklist)
     {
         if (_dialogOpen || !Leave()) return;
-        if (_section is Section.Archive or Section.Trash) { _section = Section.Notes; BuildNav(); }
+        var remind = _section == Section.Reminders; // A new note there is one to be reminded of.
+        if (_section is Section.Reminders or Section.Archive or Section.Trash) { _section = Section.Notes; BuildNav(); }
         Go(_section, _label);
         var note = Store.Create(checklist, _label);
         if (_settings.NoteColour != "default") note.Color = _settings.NoteColour;
         Open(note);
         TitleBox.Focus(FocusState.Programmatic);
+        if (remind) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (_note == note) RemindMe(note); });
     }
 
     /// <summary>Changes a note, then updates everything on screen that shows it.</summary>

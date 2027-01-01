@@ -43,6 +43,8 @@ public sealed partial class SettingsPage : UserControl
         name.TextChanged += (_, _) => { if (name.Text.Trim() != _settings.UserName) { _settings.UserName = name.Text; _window.ShowGreeting(); } };
         Writing.Children.Add(Row("\uE77B", "Your name", "For the greeting above your notes.", name));
 
+        Notes.Children.Add(Row("\uEA8F", "Show the note in reminders", "Turn this off if others can see your screen. Reminders then only say that there is one.", Switch(_settings.RemindersShowText, on => _settings.RemindersShowText = on)));
+        if (!_window.RemindersAllowed) Notes.Children.Add(Row("\uE7ED", "Reminders can't be shown", "Notifications from Neatly are turned off in Windows.", Press("Turn on", MainWindow.OpenNotificationSettings)));
         Notes.Children.Add(Row("\uE74D", "Empty the trash after", "Older notes are deleted for good the next time Neatly opens or syncs." + (_window.Syncing.On ? " Your synced devices use the longest time set on any of them." : ""),
             Choice([.. Settings.TrashChoices.Select(d => $"{d} days")], Array.IndexOf(Settings.TrashChoices, _settings.TrashDays), i => { _settings.TrashDays = Settings.TrashChoices[i]; _window.ApplyTrashDays(); })));
         Notes.Children.Add(Row("\uEDE1", "Back up notes", "Save a copy you can open on this PC or on Android. Photos aren't included.", Press("Back up", _window.SaveBackup)));

@@ -120,7 +120,20 @@
                                     <TextBlock Grid.Column="1" Text="{x:Bind Done, Mode=OneWay}" Style="{StaticResource SmallText}" FontWeight="SemiBold" Foreground="{ThemeResource TealBrush}" />
                                 </Grid>
                             </StackPanel>
-                            <Grid Grid.Row="2" ColumnSpacing="8">
+                            <StackPanel Grid.Row="2" Spacing="8">
+                                <Border Background="{ThemeResource SoftBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="8,3,10,4" HorizontalAlignment="Left" Visibility="{x:Bind HasReminder, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="{x:Bind ReminderIcon, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource OnSoftBrush}" />
+                                        <TextBlock Text="{x:Bind Reminder, Mode=OneWay}" Style="{StaticResource SmallText}" Foreground="{ThemeResource OnSoftBrush}" TextWrapping="NoWrap" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="8,3,10,4" HorizontalAlignment="Left" Visibility="{x:Bind HasLateReminder, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="{x:Bind ReminderIcon, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                        <TextBlock Text="{x:Bind Reminder, Mode=OneWay}" Style="{StaticResource SmallText}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="NoWrap" />
+                                    </StackPanel>
+                                </Border>
+                            <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
@@ -128,6 +141,7 @@
                                 <TextBlock Text="{x:Bind When, Mode=OneWay}" Style="{StaticResource SmallText}" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                 <ItemsControl Grid.Column="1" ItemsSource="{x:Bind Labels, Mode=OneWay}" ItemTemplate="{StaticResource ChipTemplate}" ItemsPanel="{StaticResource ChipPanel}" IsTabStop="False" AutomationProperties.AccessibilityView="Raw" />
                             </Grid>
+                            </StackPanel>
                         </Grid>
                     </Grid>
                 </Border>
@@ -290,6 +304,13 @@
                         <TextBlock x:Name="TrashText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Button Grid.Column="1" Content="Empty trash" Click="OnEmptyTrash" VerticalAlignment="Center" />
                     </Grid>
+                    <!-- The next reminders, above all notes. -->
+                    <StackPanel x:Name="ComingUp" Grid.Row="2" Padding="4,2,0,4" Spacing="8" Visibility="Collapsed">
+                        <TextBlock Text="Coming up" Style="{StaticResource TitleText}" FontSize="15" AutomationProperties.HeadingLevel="Level2" />
+                        <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="ComingUpCards" Orientation="Horizontal" Spacing="8" Padding="0,0,12,10" />
+                        </ScrollViewer>
+                    </StackPanel>
                     <ListView x:Name="NoteList" Grid.Row="3" ItemTemplateSelector="{StaticResource CardTemplates}" ItemContainerStyleSelector="{StaticResource CardStyles}" SelectionChanged="OnNoteSelected" ItemClick="OnNoteClicked"
                               ContextRequested="OnNoteMenu" KeyDown="OnListKey" PreviewKeyDown="OnListArrow" Margin="-8,0,0,0" Padding="0" IsSynchronizedWithCurrentItem="False" AutomationProperties.Name="Notes">
                         <ListView.ItemsPanel><ItemsPanelTemplate><local:CardPanel Margin="12,0,2,12" /></ItemsPanelTemplate></ListView.ItemsPanel>
@@ -329,7 +350,7 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <Grid x:Name="NoteBar" Grid.Row="1" Padding="40,10,14,0" ColumnSpacing="8" Visibility="Collapsed">
+                    <Grid x:Name="NoteBar" SizeChanged="OnNoteBarSize" Grid.Row="1" Padding="40,10,14,0" ColumnSpacing="8" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -364,6 +385,9 @@
                             <AppBarToggleButton x:Name="PinButton" Label="Pin" Click="OnPin" ToolTipService.ToolTip="Pin">
                                 <AppBarToggleButton.Icon><FontIcon x:Name="PinIcon" Glyph="&#xE718;" /></AppBarToggleButton.Icon>
                             </AppBarToggleButton>
+                            <AppBarButton x:Name="RemindButton" Label="Remind me" Click="OnRemind" ToolTipService.ToolTip="Remind me">
+                                <AppBarButton.Icon><FontIcon Glyph="&#xEA8F;" /></AppBarButton.Icon>
+                            </AppBarButton>
                             <AppBarButton x:Name="PhotoButton" Label="Add photo" Click="OnAddPhoto" ToolTipService.ToolTip="Add photo">
                                 <AppBarButton.Icon><FontIcon Glyph="&#xE91B;" /></AppBarButton.Icon>
                             </AppBarButton>
@@ -459,7 +483,15 @@
                         </ScrollViewer>
                         <TextBox x:Name="TitleBox" Grid.Row="1" PlaceholderText="Title" FontFamily="{StaticResource TitleFont}" FontStretch="SemiCondensed" FontSize="36" FontWeight="Bold" CharacterSpacing="-10" Padding="0,2" MaxHeight="180"
                                  Style="{StaticResource PlainTextBox}" TextChanged="OnTitleChanged" PreviewKeyDown="OnTitleKey" AutomationProperties.Name="Title" />
-                        <ItemsControl x:Name="NoteLabels" Grid.Row="2" ItemTemplate="{StaticResource ChipTemplate}" ItemsPanel="{StaticResource ChipPanel}" Margin="0,2,0,10" IsTabStop="False" Visibility="Collapsed" AutomationProperties.Name="Labels" />
+                        <StackPanel x:Name="NoteMarks" Grid.Row="2" Orientation="Horizontal" Spacing="6" Margin="0,2,0,10" Visibility="Collapsed">
+                            <Button x:Name="ReminderChip" Click="OnRemindChip" Style="{StaticResource DueChip}" VerticalAlignment="Stretch" ToolTipService.ToolTip="Change this reminder">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon x:Name="ReminderChipIcon" FontSize="12" />
+                                    <TextBlock x:Name="ReminderChipText" />
+                                </StackPanel>
+                            </Button>
+                            <ItemsControl x:Name="NoteLabels" ItemTemplate="{StaticResource ChipTemplate}" ItemsPanel="{StaticResource ChipPanel}" IsTabStop="False" AutomationProperties.Name="Labels" />
+                        </StackPanel>
                         <Grid x:Name="Progress" Grid.Row="3" ColumnSpacing="12" Margin="0,4,0,8" Visibility="Collapsed">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

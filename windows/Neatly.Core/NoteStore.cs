@@ -14,7 +14,11 @@ public interface IKeyProtector
 }
 
 /// <summary>The notes are there but can't be opened. Nothing has been changed.</summary>
-public sealed class StoreException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class StoreException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>Only because another copy of the app has them open.</summary>
+    public bool InUse { get; init; }
+}
 
 /// <summary>
 /// This PC's notes, in one SQLite file. Each note, label and earlier version is sealed with
@@ -46,6 +50,7 @@ public sealed partial class NoteStore : IDisposable
 
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public IReadOnlyCollection<Note> Notes => _notes.Values;
+    public Note? NoteById(string id) => _notes.GetValueOrDefault(id);
     public IEnumerable<Label> Labels => _labels.Values.OrderBy(l => l.Name, StringComparer.CurrentCultureIgnoreCase);
     /// <summary>How many entries couldn't be read. They're left alone in the file.</summary>
     public int Unreadable { get; private set; }
@@ -74,7 +79,7 @@ public sealed partial class NoteStore : IDisposable
         catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6)
         {
             store.Dispose();
-            throw new StoreException("Neatly is already open.", e);
+            throw new StoreException("Neatly is already open.", e) { InUse = true };
         }
         catch (SqliteException e)
         {
@@ -126,7 +131,7 @@ public sealed partial class NoteStore : IDisposable
 
     private void Load()
     {
-        using var all = Command("SELECT kind, id, data FROM items WHERE kind IN ('note', 'label', 'deleted')");
+        using var all = Command("SELECT kind, id, data FROM items WHERE kind IN ('note', 'label', 'deleted', 'reminder')");
         using var r = all.ExecuteReader();
         while (r.Read())
         {
@@ -138,6 +143,7 @@ public sealed partial class NoteStore : IDisposable
             {
                 case NoteKind: _notes[id] = new(json); _stored.Add(id); break;
                 case LabelKind: _labels[id] = new(json); break;
+                case ReminderKind: _waiting[id] = new(Note.Long(json, "at"), Note.Long(json, "again")); break;
                 case DeletedKind: _deleted[id] = (Note.Str(json, "kind"), Note.Long(json, "deletedAt") ?? 0); break;
             }
         }

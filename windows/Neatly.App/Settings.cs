@@ -30,6 +30,9 @@ internal sealed class Settings(Preferences prefs)
     public bool StartWithChecklist { get => prefs["startChecklist"] == 1; set => Set("startChecklist", value ? 1 : 0); }
     public string NoteColour { get => Palette.Colors.Any(c => c.Key == prefs.Text("noteColor")) ? prefs.Text("noteColor")! : "default"; set { prefs.SetText("noteColor", value); prefs.Save(); } }
 
+    /// <summary>Whether a reminder's notification says what's in the note. Windows keeps notifications without locking them.</summary>
+    public bool RemindersShowText { get => prefs["hideReminderText"] != 1; set => Set("hideReminderText", value ? 0 : 1); }
+
     public int TrashDays { get => TrashChoices.Contains(prefs["trashDays"]) ? prefs["trashDays"] : NoteStore.NormalTrashDays; set => Set("trashDays", value); }
 
     public void Save() => prefs.Save();

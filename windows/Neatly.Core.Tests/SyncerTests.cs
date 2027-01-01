@@ -626,4 +626,26 @@ public sealed class SyncerTests : IDisposable
         Settle(all); Settle(all);
         foreach (var p in all) Assert.Equal([], p.Store.Notes.SelectMany(n => n.Photos).Except(p.Store.Photos.Names()));
     }
+
+    [Fact]
+    public void ARepeatingReminderMovingOnIsNotAChange()
+    {
+        const long day = 86_400_000;
+        var (a, b) = Two(); var chosen = NoteStore.Now - 2 * day - 1000;
+        var n = Write(a, "Pills"); a.Store.SetReminder(n, chosen, "daily");
+        a.Sync.Sync(); Copy(a, b); b.Sync.Sync();
+        var next = Repeats.Next("daily", chosen, NoteStore.Now)!.Value;
+        Assert.Equal(next, b.Only.ReminderAt); // A new device starts at the next time.
+        a.Store.ExpectReminders(); Assert.Equal(next, n.ReminderAt); // It went off, and moved on.
+        Assert.Equal(0, a.Sync.Sync().Written);
+        // Changing the time does count, even though the other one's own copy moved on later.
+        b.Store.SetReminder(b.Only, next + 3_600_000, "daily"); Thread.Sleep(3);
+        a.Store.ExpectReminders(next - 1); a.Store.WentOff(n, next + 1); Assert.True(n.ReminderAt > next);
+        Settle(a, b);
+        Assert.Equal((next + 3_600_000, next + 3_600_000), (n.ReminderAt, b.Only.ReminderAt));
+        // Snoozing one that doesn't repeat, and finishing it, reach the other.
+        a.Store.SetReminder(n, next); Settle(a, b); a.Store.SnoozeReminder(n, next + 600_000); Settle(a, b);
+        Assert.Equal((next + 600_000, "none"), (b.Only.ReminderAt, b.Only.Repeat));
+        b.Store.FinishReminder(b.Only); Settle(a, b); Assert.Null(n.ReminderAt);
+    }
 }

@@ -49,6 +49,18 @@ Google needs to know which app is asking, and this repository doesn't include th
 
 Both clients must be in the same project, or the two apps won't see each other's notes.
 
+## Reminders
+
+Use the bell on an open note, then pick a time or type one: "tomorrow 6pm", "in 20 min", "every monday 8am". If the note itself says when, Neatly offers that. **Reminders** in the menu lists them all by day, and the next few are above your notes under Coming up.
+
+A reminder stays on screen until you choose Snooze 10 min, 1 hour or Done, or click it to open the note. It works while Neatly is closed: Windows starts Neatly for a moment when one is due, and nothing runs in between. If the PC was off or asleep, the reminder shows when you next sign in or unlock it. Neatly doesn't wake the PC.
+
+Times and repeats sync, so each device reminds you. Snoozing or finishing a reminder on one device changes it on the others once they sync. Snoozing one that repeats is only for the PC you do it on.
+
+Windows keeps notifications without encrypting them. To leave your note's words out, turn off **Show the note in reminders** in Settings.
+
+For whoever works on this: `Reminding.cs` has the notifications, the scheduled task (called "Neatly reminders", there only while a reminder is waiting) and the run without a window. `NoteStore.Reminders.cs` decides what's due. Notes opened with `--data` only have reminders while the app is open. The `%TEMP%\neatly-away-test` folder is the exception in debug builds, for trying the whole thing without the real notes.
+
 ## Settings and layout
 
 **Settings**, at the bottom of the menu, has the Android app's colour themes, light, dark and pure black, how the cards and the open note share the window, text size, what new notes start as, and backups. They're kept on this PC and don't sync.
@@ -57,7 +69,7 @@ Drag the space between the list and the note to change their widths. F9 hides th
 
 ## Not here yet
 
-Reminders, due dates and locked notes. Reminders and due dates are kept and synced, but Windows doesn't show them. Locked notes never leave the device where they were locked. Backups don't contain photos or locked notes.
+Locked notes. Locked notes never leave the device where they were locked. Backups don't contain photos or locked notes.
 
 ## The code
 
@@ -92,7 +104,7 @@ dotnet run --project Neatly.App -- --check sync report.txt
 dotnet run --project Neatly.App -- --check google report.txt
 ```
 
-The last three drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing with a folder, and the `google` one covers signing in and syncing with a pretend Google. Both save pictures of the window beside the report. The first takes a minute or two: add `everyday` or `large` to the end for half of it, which can run at the same time. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
+The last three drive the real window with temporary notes and write what they found to `report.txt`. The `sync` one covers photos and syncing with a folder, and the `google` one covers signing in and syncing with a pretend Google. Both save pictures of the window beside the report. The first takes a minute or two: add `everyday`, `reminders` or `large` to the end for a part of it, which can run at the same time. To try the app without touching your own notes, add `-- --data <folder>`. The other options are only in debug builds.
 
 Released builds are trimmed, which can break things that work in debug. To run the check on a trimmed build:
 

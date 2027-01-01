@@ -39,7 +39,9 @@ public sealed class Note
     public bool IsArchived { get => Bool(_json, "archived"); internal set => Set("archived", value); }
     public bool IsTrashed { get => Bool(_json, "trashed"); internal set => Set("trashed", value); }
     public long? TrashedAt { get => Long(_json, "trashedAt"); internal set => Set("trashedAt", value); }
-    public long? ReminderAt => Long(_json, "reminderAt");
+    public long? ReminderAt { get => Long(_json, "reminderAt"); internal set => Set("reminderAt", value); }
+    /// <summary>One of <see cref="Repeats.All"/>.</summary>
+    public string Repeat { get => Repeats.Clean(Str(_json, "repeat")); internal set => Set("repeat", value); }
     public long CreatedAt => Long(_json, "createdAt") ?? 0;
     public long UpdatedAt => Long(_json, "updatedAt") ?? 0;
     /// <summary>Last change of any kind. Set by the store.</summary>

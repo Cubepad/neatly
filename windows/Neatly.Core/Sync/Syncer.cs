@@ -456,7 +456,7 @@ public sealed class Syncer
         foreach (var n in _store.Notes)
             // One that's being edited waits until it's been saved, and a blank one until there's something in it.
             if (!n.Dirty && _store.IsStored(n.Id) && !(n.IsBlank && !_docs.ContainsKey(n.Id)))
-                Take(n.Id, SyncDoc.NoteKind, n.ChangedAt, was => LocalChanges.Absorb(was, n.Id, NoteStore.Local(n), _state.DeviceId, KnowsLabel));
+                Take(n.Id, SyncDoc.NoteKind, n.ChangedAt, was => LocalChanges.Absorb(was, n.Id, NotMovedOn(was, NoteStore.Local(n)), _state.DeviceId, KnowsLabel));
         foreach (var (id, (kind, at)) in _store.Deletions)
         {
             if (kind is not (SyncDoc.NoteKind or SyncDoc.LabelKind)) continue;
@@ -476,6 +476,15 @@ public sealed class Syncer
         e.LocalAt = at;
         if (same) SaveDoc(id, e); else Set(id, e, doc);
     }
+
+    /// <summary>
+    /// When a repeating reminder goes off, this app moves the note on to the next time. That isn't a change, or it
+    /// could undo someone changing the reminder on another device. The doc keeps the time that was chosen, and each
+    /// device works out the next one from it.
+    /// </summary>
+    private static LocalNote NotMovedOn(SyncDoc? doc, LocalNote note) =>
+        doc is { Gone: false } && doc.Parts["reminder"].Value is JsonObject r && r["at"]?.GetValue<long>() is { } chosen && note.Repeat == r["repeat"]!.GetValue<string>()
+            && Repeats.Reaches(note.Repeat, chosen, note.ReminderAt) ? note with { ReminderAt = chosen } : note;
 
     /// <summary>For each merged note, how it was here before, and text it no longer shows, to go in Version history.</summary>
     private readonly Dictionary<string, (Content? Before, List<Content> Lost)> _merged = [];
@@ -520,6 +529,8 @@ public sealed class Syncer
         }
         var now = LocalChanges.View(e.Doc, l => _store.LabelById(l) != null);
         var was = note == null ? null : NoteStore.Local(note);
+        if (now.ReminderAt is { } chosen && chosen <= _clock())
+            now = now with { ReminderAt = was?.Repeat == now.Repeat && Repeats.Reaches(now.Repeat, chosen, was.ReminderAt) ? was.ReminderAt : Repeats.Next(now.Repeat, chosen, _clock()) ?? chosen };
         var (before, lost) = _merged.GetValueOrDefault(id, (null, []));
         if (note != null)
         {
