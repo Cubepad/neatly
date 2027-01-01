@@ -159,7 +159,7 @@ interface LabelDao : DeletionQueries {
     suspend fun recordDeleted(id: Long, now: Long)
 }
 
-@Database(entities = [Note::class, Label::class, LinkPreview::class, NoteVersion::class, Deletion::class, SyncRecord::class], version = 8, exportSchema = false)
+@Database(entities = [Note::class, Label::class, LinkPreview::class, NoteVersion::class, Deletion::class, SyncRecord::class], version = 9, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class NeatlyDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
@@ -233,6 +233,14 @@ abstract class NeatlyDatabase : RoomDatabase() {
                 db.execSQL("CREATE TABLE IF NOT EXISTS `sync_records` (`kind` TEXT NOT NULL, `id` TEXT NOT NULL, `data` TEXT NOT NULL, PRIMARY KEY(`kind`, `id`))")
                 db.execSQL("ALTER TABLE note_versions ADD COLUMN isConflict INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE note_versions ADD COLUMN writtenOn TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /** v9: labels have a colour and an icon. */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE labels ADD COLUMN color TEXT")
+                db.execSQL("ALTER TABLE labels ADD COLUMN icon TEXT")
             }
         }
 
@@ -312,7 +320,7 @@ abstract class NeatlyDatabase : RoomDatabase() {
         internal fun room(context: Context, key: String, name: String = NAME): NeatlyDatabase =
             Room.databaseBuilder(context.applicationContext, NeatlyDatabase::class.java, name)
                 .openHelperFactory(net.zetetic.database.sqlcipher.SupportOpenHelperFactory(key.toByteArray(Charsets.US_ASCII)))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build()
 
         /**

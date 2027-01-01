@@ -986,7 +986,7 @@ private fun EditorBody(
                         )
                     }
                     noteLabels.forEach { label ->
-                        MetaChip(text = label.name, icon = { Icon(Icons.AutoMirrored.Rounded.Label, null, Modifier.size(14.dp)) }, onClick = onLabelsClick)
+                        com.example.neatly.ui.components.LabelChip(label, onClick = onLabelsClick)
                     }
                 }
             }

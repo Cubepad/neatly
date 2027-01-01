@@ -125,7 +125,7 @@ A **note**:
 
 In `stamps`, `""` is the stamp for every part not listed. `updatedAt` is the higher of the two when merging.
 
-A **label** has `format`, `syncId`, `devices`, `name`, `createdAt`, `stamps` and `deleted`. A **deletion** has `format`, `syncId`, `devices`, `kind` (`note` or `label`), `deletedAt` and `deleted`. **`device.nsync`** has `format`, `name`, `app`, `appVersion`, `trashDays`, `wroteAt` (when it was last written) and `writes`, a number that goes up each time.
+A **label** has `format`, `syncId`, `devices`, `name`, `color`, `icon`, `createdAt`, `stamps` and `deleted`. `name`, `color` and `icon` each have their own stamp. `color` is one of the note colours, and the icons are the names in Android's `LabelLook.kt`. Either is left out if nobody ever chose one, and `"default"` if someone chose to have none. An app that doesn't know a colour or icon shows the label without it, and keeps it. A **deletion** has `format`, `syncId`, `devices`, `kind` (`note` or `label`), `deletedAt` and `deleted`. **`device.nsync`** has `format`, `name`, `app`, `appVersion`, `trashDays`, `wroteAt` (when it was last written) and `writes`, a number that goes up each time.
 
 Write `device.nsync` whenever a sync writes anything else, and at least once a day. Writing it on every sync would set off the other devices, and theirs would set off this one, forever.
 

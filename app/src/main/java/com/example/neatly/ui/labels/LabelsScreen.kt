@@ -19,7 +19,14 @@ import androidx.compose.material.icons.rounded.NewLabel
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.*
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.Role
+import com.example.neatly.ui.components.tint
+import com.example.neatly.ui.components.vector
+import com.example.neatly.ui.theme.LocalDarkTheme
+import com.example.neatly.ui.theme.labelContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -38,6 +45,7 @@ fun LabelsScreen(vm: NeatlyViewModel) {
     val counts by vm.counts.collectAsStateWithLifecycle()
     var newName by remember { mutableStateOf("") }
     var toDelete by remember { mutableStateOf<Label?>(null) }
+    var dressing by rememberSaveable { mutableStateOf<Long?>(null) }
     val focusManager = LocalFocusManager.current
     val haptics = com.example.neatly.ui.components.rememberHaptics()
 
@@ -94,12 +102,17 @@ fun LabelsScreen(vm: NeatlyViewModel) {
                 LabelRow(
                     label = label,
                     count = counts.byLabel[label.id] ?: 0,
+                    onLook = { dressing = label.id },
                     onRename = { vm.saveLabel(label.copy(name = it)) },
                     onDelete = { toDelete = label },
                     modifier = Modifier.animateItem(),
                 )
             }
         }
+    }
+
+    labels.firstOrNull { it.id == dressing }?.let { label ->
+        com.example.neatly.ui.components.LabelLookSheet(label, onChange = { vm.saveLabel(it) }, onDismiss = { dressing = null })
     }
 
     toDelete?.let { label ->
@@ -114,7 +127,7 @@ fun LabelsScreen(vm: NeatlyViewModel) {
 }
 
 @Composable
-private fun LabelRow(label: Label, count: Int, onRename: (String) -> Unit, onDelete: () -> Unit, modifier: Modifier) {
+private fun LabelRow(label: Label, count: Int, onLook: () -> Unit, onRename: (String) -> Unit, onDelete: () -> Unit, modifier: Modifier) {
     var text by remember(label.name) { mutableStateOf(label.name) }
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -131,10 +144,12 @@ private fun LabelRow(label: Label, count: Int, onRename: (String) -> Unit, onDel
         Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             val shape = MaterialShapes.Cookie6Sided.toShape()
             Box(
-                Modifier.size(44.dp).clip(shape).background(MaterialTheme.colorScheme.secondaryContainer),
+                Modifier.size(44.dp).clip(shape)
+                    .background(labelContainer(label.color, LocalDarkTheme.current) ?: MaterialTheme.colorScheme.secondaryContainer)
+                    .clickable(onClickLabel = "Change colour and icon", role = Role.Button) { haptics.click(); onLook() },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.AutoMirrored.Rounded.Label, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Icon(label.vector, "Colour and icon", tint = label.tint(MaterialTheme.colorScheme.onSecondaryContainer))
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -37,6 +37,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.neatly.ui.components.tint
+import com.example.neatly.ui.components.vector
 import com.example.neatly.data.NotesLayout
 import com.example.neatly.ui.NeatlyViewModel
 import com.example.neatly.ui.NoteType
@@ -212,7 +214,7 @@ private fun FilterPanel(filters: SearchFilters, labels: List<com.example.neatly.
             ChipRow {
                 labels.forEach { l ->
                     val on = l.id in filters.labels
-                    Chip(on, l.name, Icons.AutoMirrored.Rounded.Label) {
+                    Chip(on, l.name, l.vector, l.tint(LocalContentColor.current)) {
                         onChange(filters.copy(labels = if (on) filters.labels - l.id else filters.labels + l.id))
                     }
                 }
@@ -275,13 +277,13 @@ private fun ChipRow(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun Chip(selected: Boolean, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+private fun Chip(selected: Boolean, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color? = null, onClick: () -> Unit) {
     val corner by animateDpAsState(if (selected) 12.dp else 50.dp, spring(dampingRatio = 0.6f), label = "c")
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = { Text(label) },
-        leadingIcon = { Icon(if (selected) Icons.Rounded.Check else icon, null, Modifier.size(FilterChipDefaults.IconSize)) },
+        leadingIcon = { Icon(if (selected) Icons.Rounded.Check else icon, null, Modifier.size(FilterChipDefaults.IconSize), tint = tint ?: LocalContentColor.current) },
         shape = RoundedCornerShape(corner),
     )
 }

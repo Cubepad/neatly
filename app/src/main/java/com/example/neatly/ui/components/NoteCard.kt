@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
@@ -426,12 +425,7 @@ fun NoteMetaRow(note: Note, labels: Map<Long, Label>) {
                 content = MaterialTheme.colorScheme.primary,
             )
         }
-        noteLabels.take(3).forEach { label ->
-            MetaChip(
-                text = label.name,
-                icon = { Icon(Icons.AutoMirrored.Rounded.Label, null, Modifier.size(14.dp)) },
-            )
-        }
+        noteLabels.take(3).forEach { LabelChip(it) }
         if (noteLabels.size > 3) MetaChip(text = "+${noteLabels.size - 3}")
     }
 }

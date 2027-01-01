@@ -92,12 +92,13 @@ val NeatlyDarkColors = darkColorScheme(
  * while still standing out from the background.
  */
 @Immutable
-data class NoteColor(val key: String, val name: String, val light: Color, val dark: Color)
+data class NoteColor(val key: String, val name: String, val light: Color, val dark: Color, val hue: Float = 0f, val chroma: Float = 0f)
 
 private fun noteColor(key: String, name: String, hue: Float, chroma: Float) = NoteColor(
     key, name,
     light = toneColor(hue, chroma, 91f),
     dark = toneColor(hue, chroma * 0.75f, 27f),
+    hue = hue, chroma = chroma,
 )
 
 val NoteColors = listOf(
@@ -114,3 +115,13 @@ val NoteColors = listOf(
 )
 
 fun noteColorFor(key: String): NoteColor = NoteColors.firstOrNull { it.key == key } ?: NoteColors[0]
+
+// A label's colour has to show on a note of the same colour, so these are stronger than the notes' own. The same on Windows.
+
+/** For a label's icon, or null if it has no colour. */
+fun labelTint(key: String?, dark: Boolean): Color? =
+    noteColorFor(key ?: "default").takeIf { it.chroma > 0f }?.let { toneColor(it.hue, maxOf(it.chroma * 1.6f, 0.04f), if (dark) 78f else 44f) }
+
+/** Behind a label's name, or null if it has no colour. */
+fun labelContainer(key: String?, dark: Boolean): Color? =
+    noteColorFor(key ?: "default").takeIf { it.chroma > 0f }?.let { toneColor(it.hue, it.chroma * if (dark) 0.9f else 1.1f, if (dark) 36f else 83f) }

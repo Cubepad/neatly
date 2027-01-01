@@ -157,15 +157,17 @@ object LocalChanges {
     }
 
     /** The same for a label. */
-    fun absorbLabel(was: SyncDoc?, id: String, name: String, createdAt: Long, changedAt: Long, me: String): SyncDoc {
-        val clean = clean(name)
-        if (was != null && !was.gone && was.parts.text("name") == clean) return was
-        val doc = was ?: SyncDoc(id, SyncDoc.LABEL)
-        val stamp = Stamp(doc.nextTime(changedAt), me)
+    fun absorbLabel(was: SyncDoc?, label: StoredLabel, me: String): SyncDoc {
+        // A colour or icon never chosen here isn't a change: another device may have chosen one.
+        val now = listOf("name" to clean(label.name), "color" to label.color?.let(::clean), "icon" to label.icon?.let(::clean)).filter { it.second != null }
+        val changed = now.filter { (k, v) -> was?.parts?.get(k)?.value != v }
+        if (was != null && !was.gone && changed.isEmpty()) return was
+        val doc = was ?: SyncDoc(label.syncId, SyncDoc.LABEL)
+        val stamp = Stamp(doc.nextTime(label.changedAt), me)
         val parts = doc.parts.copy()
         if (was != null && was.gone) parts.names.toList().forEach { parts[it] = parts[it]!!.copy(stamp = stamp) }
-        parts["name"] = Part(stamp, clean)
-        return doc.with(parts = parts, createdAt = doc.createdAt ?: createdAt)
+        for ((k, v) in changed) parts[k] = Part(stamp, v)
+        return doc.with(parts = parts, createdAt = doc.createdAt ?: label.createdAt)
     }
 
     /** The doc once its note or label has been deleted for good here. */

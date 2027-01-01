@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.neatly.ui.components.tint
+import com.example.neatly.ui.components.vector
 import com.example.neatly.ui.NeatlyViewModel
 import com.example.neatly.ui.Screen
 import com.example.neatly.ui.Section
@@ -523,11 +525,11 @@ private fun NavContent(vm: NeatlyViewModel, screen: Screen, expanded: Boolean, i
     val inSettings = screen == Screen.Settings || screen == Screen.About || screen == Screen.Help
 
     @Composable
-    fun entry(label: String, icon: ImageVector, selected: Boolean, badge: Int?, onClick: () -> Unit) {
+    fun entry(label: String, icon: ImageVector, selected: Boolean, badge: Int?, onClick: () -> Unit, tint: androidx.compose.ui.graphics.Color? = null) {
         if (inDrawer) {
             NavigationDrawerItem(
                 label = { Text(label, style = MaterialTheme.typography.labelLarge) },
-                icon = { Icon(icon, null) },
+                icon = { Icon(icon, null, tint = tint ?: LocalContentColor.current) },
                 selected = selected,
                 badge = badge?.takeIf { it > 0 }?.let { { Text(it.toString()) } },
                 onClick = { haptics.tick(); onAction(onClick) },
@@ -538,7 +540,7 @@ private fun NavContent(vm: NeatlyViewModel, screen: Screen, expanded: Boolean, i
                 selected = selected,
                 onClick = { haptics.tick(); onAction(onClick) },
                 icon = {
-                    BadgedBox(badge = { if (!expanded && (badge ?: 0) > 0 && selected.not()) Badge() }) { Icon(icon, null) }
+                    BadgedBox(badge = { if (!expanded && (badge ?: 0) > 0 && selected.not()) Badge() }) { Icon(icon, null, tint = tint ?: LocalContentColor.current) }
                 },
                 label = { Text(if (expanded && (badge ?: 0) > 0) "$label  ·  $badge" else label, maxLines = 1) },
                 railExpanded = expanded,
@@ -583,17 +585,17 @@ private fun NavContent(vm: NeatlyViewModel, screen: Screen, expanded: Boolean, i
                 TextButton(onClick = { onAction { vm.navigate(Screen.Labels) } }) { Text("Edit") }
             }
             labels.forEach { label ->
-                entry(label.name, Icons.AutoMirrored.Rounded.Label, onHome && (section as? Section.ByLabel)?.labelId == label.id, counts.byLabel[label.id], go(Section.ByLabel(label.id)))
+                entry(label.name, label.vector, onHome && (section as? Section.ByLabel)?.labelId == label.id, counts.byLabel[label.id], go(Section.ByLabel(label.id)), label.tint(LocalContentColor.current))
             }
-            if (labels.isEmpty()) entry("Create a label", Icons.Rounded.Add, false, null) { vm.navigate(Screen.Labels) }
+            if (labels.isEmpty()) entry("Create a label", Icons.Rounded.Add, false, null, { vm.navigate(Screen.Labels) })
             if (inDrawer) HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) else Spacer(Modifier.height(8.dp))
         } else {
-            entry("Labels", Icons.AutoMirrored.Rounded.Label, screen == Screen.Labels || (onHome && section is Section.ByLabel), null) { vm.navigate(Screen.Labels) }
+            entry("Labels", Icons.AutoMirrored.Rounded.Label, screen == Screen.Labels || (onHome && section is Section.ByLabel), null, { vm.navigate(Screen.Labels) })
         }
 
         entry("Archive", Icons.Rounded.Archive, onHome && section == Section.Archive, counts.archive, go(Section.Archive))
         entry("Trash", Icons.Rounded.Delete, onHome && section == Section.Trash, counts.trash, go(Section.Trash))
-        entry("Settings", Icons.Rounded.Settings, inSettings, null) { if (!inSettings) vm.navigate(Screen.Settings) }
+        entry("Settings", Icons.Rounded.Settings, inSettings, null, { if (!inSettings) vm.navigate(Screen.Settings) })
         Spacer(Modifier.height(24.dp))
     }
 }

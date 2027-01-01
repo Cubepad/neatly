@@ -38,7 +38,7 @@ class RoomSyncStore(private val db: NeatlyDatabase, override val photos: SyncPho
     override suspend fun removeAllRecords() = records.clear()
 
     override suspend fun notes() = notes.storedNotes()
-    override suspend fun labels() = labels.getAll().map { StoredLabel(it.syncId, it.name, it.createdAt, it.changedAt) }
+    override suspend fun labels() = labels.getAll().map { StoredLabel(it.syncId, it.name, it.createdAt, it.changedAt, it.color, it.icon) }
     override suspend fun deletions(): List<Deletion> = notes.deletions()
     override suspend fun madeWith(syncId: String) = notes.madeWith(syncId)
 
@@ -81,10 +81,10 @@ class RoomSyncStore(private val db: NeatlyDatabase, override val photos: SyncPho
         records.putDeletion(Deletion(syncId, Deletion.NOTE, at))
     }
 
-    override suspend fun applyLabel(syncId: String, name: String, createdAt: Long, changedAt: Long): Long {
-        val was = labels.holderOf(syncId)?.let { id -> labels.getAll().first { it.id == id } }
-        val label = (was ?: Label(name = name, syncId = syncId)).copy(name = name, createdAt = createdAt, changedAt = maxOf(changedAt, was?.changedAt ?: 0))
-        if (was != null) labels.updateRow(label) else { labels.forgetDeletion(syncId); labels.insertRow(label) }
+    override suspend fun applyLabel(now: StoredLabel): Long {
+        val was = labels.holderOf(now.syncId)?.let { id -> labels.getAll().first { it.id == id } }
+        val label = Label(was?.id ?: 0, now.name, now.createdAt, now.syncId, maxOf(now.changedAt, was?.changedAt ?: 0), now.color, now.icon)
+        if (was != null) labels.updateRow(label) else { labels.forgetDeletion(now.syncId); labels.insertRow(label) }
         return label.changedAt
     }
 

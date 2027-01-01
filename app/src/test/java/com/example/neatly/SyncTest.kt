@@ -102,7 +102,7 @@ class SyncTest {
             if (System.getenv("NEATLY_UPDATE_FIXTURES") == "1") {
                 mine.deleteRecursively(); mine.mkdirs() // Made here, and only here.
                 val s = Store()
-                s.labels[id(0x55)] = StoredLabel(id(0x55), "Home", 5, 5)
+                s.labels[id(0x55)] = StoredLabel(id(0x55), "Home", 5, 5, "mint", "home")
                 s.write(id(1), LocalNote("Trip 😀", "**Lisbon**\n日本語 \"quotes\" \\ / <b>", color = "mint", pinned = true, pinOrder = 9, createdAt = 1))
                 s.write(id(2), LocalNote("Shopping", isChecklist = true, items = listOf(LocalItem("a", "Milk", true), LocalItem("b", "Oat milk", indent = 1), LocalItem("c", "Bread")), labels = listOf(id(0x55)), createdAt = 2))
                 s.write(id(3), LocalNote("Deleted")); s.delete(id(3))
@@ -118,7 +118,7 @@ class SyncTest {
                 val (list, trip) = s.notes.values.sortedBy { it.title }
                 assertEquals(listOf("**Lisbon**\n日本語 \"quotes\" \\ / <b>", "mint", true), listOf(trip.text, trip.color, trip.pinned))
                 assertEquals(listOf(Triple("Milk", true, 0), Triple("Oat milk", false, 1), Triple("Bread", false, 0)), list.items.map { Triple(it.text, it.checked, it.indent) })
-                assertEquals("Home", s.labels.getValue(list.labels.single()).name)
+                assertEquals(listOf("Home", "mint", "home"), s.labels.getValue(list.labels.single()).let { listOf(it.name, it.color, it.icon) })
             }
         } finally { temp.deleteRecursively() }
     }
@@ -254,6 +254,7 @@ class SyncTest {
         fun edit(id: String, change: (LocalNote) -> LocalNote) { versions += Triple(id, notes.getValue(id), null); write(id, change(notes.getValue(id))) }
         fun delete(id: String) { val n = notes.remove(id)!!; deleted[id] = Deletion(id, Deletion.NOTE, maxOf(System.currentTimeMillis(), n.changedAt + 1)) }
         fun label(name: String) = labels.values.firstOrNull { it.name == name }?.syncId ?: SyncId.new().also { labels[it] = StoredLabel(it, name, 1, System.currentTimeMillis()) }
+        fun dress(id: String, f: (StoredLabel) -> StoredLabel) { val l = labels.getValue(id); labels[id] = f(l).copy(changedAt = maxOf(System.currentTimeMillis(), l.changedAt + 1)) }
         fun deleteLabel(id: String) {
             val l = labels.remove(id)!!; deleted[id] = Deletion(id, Deletion.LABEL, maxOf(System.currentTimeMillis(), l.changedAt + 1))
             notes.filterValues { id in it.labels }.keys.toList().forEach { n -> write(n, notes.getValue(n).let { it.copy(labels = it.labels - id) }) }
@@ -283,7 +284,7 @@ class SyncTest {
         override suspend fun deletions() = deleted.values.toList()
         override suspend fun applyNote(syncId: String, now: LocalNote): Long { change(); check(syncId !in locked); deleted.remove(syncId); val at = maxOf(notes[syncId]?.changedAt ?: 0, now.changedAt); notes[syncId] = now.copy(changedAt = at); return at }
         override suspend fun removeNote(syncId: String, at: Long) { change(); check(syncId !in locked); notes.remove(syncId); versions.removeAll { it.first == syncId }; deleted[syncId] = Deletion(syncId, Deletion.NOTE, at) }
-        override suspend fun applyLabel(syncId: String, name: String, createdAt: Long, changedAt: Long): Long { change(); deleted.remove(syncId); val at = maxOf(labels[syncId]?.changedAt ?: 0, changedAt); labels[syncId] = StoredLabel(syncId, name, createdAt, at); return at }
+        override suspend fun applyLabel(now: StoredLabel): Long { change(); deleted.remove(now.syncId); val at = maxOf(labels[now.syncId]?.changedAt ?: 0, now.changedAt); labels[now.syncId] = now.copy(changedAt = at); return at }
         override suspend fun removeLabel(syncId: String, at: Long) { change(); labels.remove(syncId); deleted[syncId] = Deletion(syncId, Deletion.LABEL, at) }
         override suspend fun madeWith(syncId: String) = notes.filter { it.key != syncId && it.value.createdAt == notes[syncId]?.createdAt }.keys.toList()
         override suspend fun addConflict(syncId: String, content: Content, from: String): Boolean { versions += Triple(syncId, LocalNote(content.title, content.text), from); return true }
@@ -325,7 +326,7 @@ class SyncTest {
         var skew = 0L
         val now = { System.currentTimeMillis() + skew }
         suspend fun reopen() { sync = Syncer.resume(store, folder, "1.0", now)!! }
-        fun look() = store.notes.mapValues { (_, n) -> n.copy(changedAt = 0, updatedAt = 0, pinOrder = 0, labels = n.labels.filter { it in store.labels }.sorted()) } to store.labels.values.map { it.syncId to it.name }
+        fun look() = store.notes.mapValues { (_, n) -> n.copy(changedAt = 0, updatedAt = 0, pinOrder = 0, labels = n.labels.filter { it in store.labels }.sorted()) } to store.labels.values.map { listOf(it.syncId, it.name, it.color, it.icon) }
     }
 
     private suspend fun phones(count: Int = 2): List<Phone> {
@@ -343,6 +344,21 @@ class SyncTest {
             if (wrote == 0) { all.filter(looksTheSame).let { same -> same.forEach { assertEquals(same[0].look(), it.look()) } }; return }
         }
         throw AssertionError("never settles")
+    }
+
+    @Test fun labelsKeepTheirLooks() = runBlocking {
+        val all = phones(); val (a, b) = all; val l = a.store.label("Home"); settle(all)
+        // Different changes to one label both count, and only what was chosen is written.
+        a.store.dress(l) { it.copy(color = "mint") }; b.store.dress(l) { it.copy(icon = "home", name = "House") }; settle(all)
+        for (p in all) assertEquals(listOf("House", "mint", "home"), p.store.labels.getValue(l).let { listOf(it.name, it.color, it.icon) })
+        // An app from before colours keeps one it's sent, even if the label is renamed there, and shows it once it's updated.
+        b.store.labels[l] = b.store.labels.getValue(l).copy(color = null, icon = null); b.store.dress(l) { it.copy(name = "Home") }; b.reopen(); settle(all)
+        for (p in all) assertEquals(listOf("Home", "mint", "home"), p.store.labels.getValue(l).let { listOf(it.name, it.color, it.icon) })
+        a.store.dress(l) { it.copy(color = "default") }; settle(all)
+        assertEquals("default", b.store.labels.getValue(l).color)
+        // An icon only a newer app knows is kept, and one that makes no sense is ignored.
+        a.store.dress(l) { it.copy(icon = "spaceship") }; settle(all)
+        assertEquals("spaceship", b.store.labels.getValue(l).icon)
     }
 
     @Test fun changesMergeAndClashesAreKept() = runBlocking {
@@ -554,6 +570,7 @@ class SyncTest {
                     }
                     6 -> if (n != null) s.edit(n) { it.copy(labels = (it.labels + s.label("L${r.nextInt(3)}")).distinct()) }
                     7 -> if (r.nextInt(3) == 0) s.labels.keys.firstOrNull()?.let(s::deleteLabel)
+                        else s.labels.values.randomOrNull(r)?.let { l -> s.dress(l.syncId) { if (r.nextBoolean()) it.copy(color = "c${texts++}") else it.copy(icon = "i${texts++}") } }
                     8 -> if (n != null) s.edit(n) { it.copy(trashed = !it.trashed, trashedAt = if (it.trashed) null else System.currentTimeMillis()) }
                     9 -> if (n != null && r.nextBoolean()) s.delete(n)
                     10 -> if (r.nextInt(3) == 0) p.reopen() else if (n != null) { if (r.nextInt(3) == 0) s.edit(n) { it.copy(photos = it.photos.drop(1)) } else s.addPhoto(n) }

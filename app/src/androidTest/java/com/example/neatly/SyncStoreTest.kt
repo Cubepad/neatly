@@ -83,7 +83,7 @@ class SyncStoreTest {
     @Test fun everythingAboutANoteArrives() = runBlocking {
         // Different row ids on each device.
         b.repo.saveLabel(Label(name = "Other")); b.repo.save(Note(title = "Already here"))
-        val label = a.repo.saveLabel(Label(name = "Home"))
+        val label = a.repo.saveLabel(Label(name = "Home", color = "mint", icon = "home"))
         val photo = SyncId.new() + ".img"
         val id = a.repo.save(Note(title = "Trip 😀", isChecklist = true, items = listOf(ChecklistItem("x", "Milk", true, 0, 86_400_000), ChecklistItem("y", "Oat", false, 1)), colorKey = "mint", labelIds = listOf(label),
             isPinned = true, pinOrder = 7, reminderAt = System.currentTimeMillis() + 9_000_000, images = listOf(photo, "old-name.img"), showLinkPreviews = false))
@@ -91,7 +91,10 @@ class SyncStoreTest {
         val mine = a.notes.get(id)!!
         val there = b.notes.bySyncId(mine.syncId)!!
         assertEquals(mine.plain().copy(images = listOf(photo)), there.plain())
-        assertEquals("Home", b.db.labelDao().getAll().single { it.id == there.labelIds.single() }.name)
+        val home = b.db.labelDao().getAll().single { it.id == there.labelIds.single() }
+        assertEquals(listOf("Home", "mint", "home"), listOf(home.name, home.color, home.icon))
+        b.repo.saveLabel(home.copy(icon = "heart")); settle()
+        assertEquals(listOf("Home", "mint", "heart"), a.db.labelDao().getAll().single { it.id == label }.let { listOf(it.name, it.color, it.icon) })
         assertEquals(listOf(photo, "old-name.img"), mine.images)
 
         b.repo.save(there.copy(title = "Changed there", images = emptyList()))

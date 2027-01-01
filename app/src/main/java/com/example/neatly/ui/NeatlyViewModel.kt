@@ -441,35 +441,7 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val searchResults: StateFlow<List<Note>> = combine(notes, _searchQuery, _searchFilters, labels) { all, query, f, labels ->
-        val q = query.trim()
-        if (all == null || (q.isEmpty() && !f.isActive)) return@combine emptyList()
-        val labelNames = labels.associate { it.id to it.name }
-        all.asSequence()
-            .filter { !it.isLocked } // locked notes are only searchable inside Locked
-            .filter {
-                when (f.scope) {
-                    SearchScope.Everywhere -> !it.isTrashed
-                    SearchScope.Archive -> it.isArchived && !it.isTrashed
-                    SearchScope.Trash -> it.isTrashed
-                }
-            }
-            .filter {
-                when (f.type) {
-                    NoteType.All -> true
-                    NoteType.Text -> !it.isChecklist
-                    NoteType.Lists -> it.isChecklist
-                    NoteType.Photos -> it.images.isNotEmpty()
-                }
-            }
-            .filter { f.labels.isEmpty() || it.labelIds.any { id -> id in f.labels } }
-            .filter { f.colors.isEmpty() || it.colorKey in f.colors }
-            .filter { !f.pinned || it.isPinned }
-            .filter { !f.reminders || it.reminderAt != null }
-            .filter { !f.links || com.example.neatly.data.RichText.links(it.content).isNotEmpty() }
-            .filter { q.isEmpty() || it.matches(q, labelNames) }
-            // Title hits first, then most recently edited.
-            .sortedWith(compareByDescending<Note> { q.isNotEmpty() && it.title.contains(q, true) }.thenByDescending { it.updatedAt })
-            .toList()
+        findNotes(all ?: return@combine emptyList(), query, f, labels.associate { it.id to it.name })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // ---- Locked notes (vault) ------------------------------------------------------------
@@ -670,26 +642,8 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
             val ordered = NoteLocks.latest(repository, targets.map { it.id }).sortedBy { it.createdAt }
             if (ordered.any { it.isSealedShut }) { _messages.emit(UiMessage("Unlock your locked notes first")); return@launch }
             if (ordered.size < 2) return@launch
-            val allLists = ordered.all { it.isChecklist }
-            val title = ordered.firstOrNull { it.title.isNotBlank() }?.title?.trim().orEmpty()
-            val body = if (allLists) "" else ordered.mapIndexed { i, n ->
-                val text = if (n.isChecklist) n.items.filter { it.text.isNotBlank() }.joinToString("\n") { "- " + it.text }
-                else n.content.trim()
-                val heading = n.title.trim().takeIf { it.isNotBlank() && !(i == 0 && it == title) }
-                listOfNotNull(heading?.let { "## $it" }, text.takeIf { it.isNotBlank() }).joinToString("\n")
-            }.filter { it.isNotBlank() }.joinToString("\n\n")
             val photos = NotePhotos.copyAll(getApplication(), ordered.flatMap { it.images }.distinct(), vault = false)
-            val merged = Note(
-                title = title,
-                content = body,
-                isChecklist = allLists,
-                items = if (allLists) ordered.flatMap { it.items }.distinctBy { it.id } else emptyList(),
-                colorKey = ordered.first().colorKey,
-                labelIds = ordered.flatMap { it.labelIds }.distinct(),
-                images = photos.names,
-                isPinned = ordered.any { it.isPinned },
-                pinOrder = ordered.maxOf { it.pinOrder },
-            )
+            val merged = mergeNotes(ordered).copy(images = photos.names)
             val id = try { repository.save(merged) } catch (e: com.example.neatly.security.VaultLockedException) {
                 NotePhotos.delete(getApplication(), photos.names)
                 _messages.emit(UiMessage("Unlock your locked notes first")); return@launch
@@ -846,10 +800,71 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     fun post(text: String) { _messages.tryEmit(UiMessage(text)) }
 }
 
+/** What a search finds, best first. Windows has the same rules: fixtures/finding.json holds these answers. */
+fun findNotes(all: List<Note>, query: String, f: SearchFilters, labelNames: Map<Long, String>): List<Note> {
+    val q = query.trim()
+    if (q.isEmpty() && !f.isActive) return emptyList()
+    return all.asSequence()
+        .filter { !it.isLocked } // locked notes are only searchable inside Locked
+        .filter {
+            when (f.scope) {
+                SearchScope.Everywhere -> !it.isTrashed
+                SearchScope.Archive -> it.isArchived && !it.isTrashed
+                SearchScope.Trash -> it.isTrashed
+            }
+        }
+        .filter {
+            when (f.type) {
+                NoteType.All -> true
+                NoteType.Text -> !it.isChecklist
+                NoteType.Lists -> it.isChecklist
+                NoteType.Photos -> it.images.isNotEmpty()
+            }
+        }
+        .filter { f.labels.isEmpty() || it.labelIds.any { id -> id in f.labels } }
+        .filter { f.colors.isEmpty() || it.colorKey in f.colors }
+        .filter { !f.pinned || it.isPinned }
+        .filter { !f.reminders || it.reminderAt != null }
+        .filter { !f.links || com.example.neatly.data.RichText.links(it.content).isNotEmpty() }
+        .filter { q.isEmpty() || it.matches(q, labelNames) }
+        // Title hits first, then most recently edited.
+        .sortedWith(compareByDescending<Note> { q.isNotEmpty() && it.title.contains(q, true) }.thenByDescending { it.updatedAt })
+        .toList()
+}
+
 fun Note.matches(query: String, labelNames: Map<Long, String>): Boolean {
     val q = query.trim()
     return title.contains(q, true) ||
         content.contains(q, true) ||
         items.any { it.text.contains(q, true) } ||
         labelIds.any { labelNames[it]?.contains(q, true) == true }
+}
+
+/**
+ * One note with everything in [ordered], oldest first. Checklists stay a checklist; anything else becomes
+ * text with a heading per note. Windows has the same rules: fixtures/finding.json holds these answers.
+ */
+fun mergeNotes(ordered: List<Note>): Note {
+    val allLists = ordered.all { it.isChecklist }
+    val title = ordered.firstOrNull { it.title.isNotBlank() }?.title?.trim().orEmpty()
+    val body = if (allLists) "" else ordered.mapIndexed { i, n ->
+        val text = if (n.isChecklist) n.items.filter { it.text.isNotBlank() }.joinToString("\n") { "- " + it.text }
+        else n.content.trim()
+        val heading = n.title.trim().takeIf { it.isNotBlank() && !(i == 0 && it == title) }
+        listOfNotNull(heading?.let { "## $it" }, text.takeIf { it.isNotBlank() }).joinToString("\n")
+    }.filter { it.isNotBlank() }.joinToString("\n\n")
+    // A list and its duplicate have items with the same ids. They're still different items.
+    val ids = HashSet<String>()
+    val items = if (!allLists) emptyList() else ordered.flatMap { it.items }.filter { it.text.isNotBlank() }
+        .map { if (ids.add(it.id)) it else it.copy(id = java.util.UUID.randomUUID().toString()) }
+    return Note(
+        title = title,
+        content = body,
+        isChecklist = allLists,
+        items = items,
+        colorKey = ordered.first().colorKey,
+        labelIds = ordered.flatMap { it.labelIds }.distinct(),
+        isPinned = ordered.any { it.isPinned },
+        pinOrder = ordered.maxOf { it.pinOrder },
+    )
 }

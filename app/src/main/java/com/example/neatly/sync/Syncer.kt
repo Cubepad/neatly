@@ -50,7 +50,9 @@ class SyncReport {
 
 /** What the [Syncer] needs to know about every stored note, without reading them all. */
 data class StoredNote(val syncId: String, val changedAt: Long, val locked: Boolean)
-data class StoredLabel(val syncId: String, val name: String, val createdAt: Long, val changedAt: Long)
+
+/** [color] and [icon] are null until they're chosen. */
+data class StoredLabel(val syncId: String, val name: String, val createdAt: Long, val changedAt: Long, val color: String? = null, val icon: String? = null)
 
 /** The notes on this device. */
 interface SyncStore {
@@ -71,7 +73,8 @@ interface SyncStore {
     /** Makes a note exactly like [now], adding it if it isn't here. Returns its changedAt. */
     suspend fun applyNote(syncId: String, now: LocalNote): Long
     suspend fun removeNote(syncId: String, at: Long)
-    suspend fun applyLabel(syncId: String, name: String, createdAt: Long, changedAt: Long): Long
+    /** The same for a label. */
+    suspend fun applyLabel(now: StoredLabel): Long
     suspend fun removeLabel(syncId: String, at: Long)
     /** Other unlocked notes made in the same millisecond. */
     suspend fun madeWith(syncId: String): List<String>
@@ -342,7 +345,7 @@ class Syncer private constructor(
     suspend fun takeChanges() = safely { look(); absorb() }
 
     private suspend fun absorb() {
-        for (l in labels.values) take(l.syncId, SyncDoc.LABEL, l.changedAt) { was -> LocalChanges.absorbLabel(was, l.syncId, l.name, l.createdAt, l.changedAt, deviceId) }
+        for (l in labels.values) take(l.syncId, SyncDoc.LABEL, l.changedAt) { was -> LocalChanges.absorbLabel(was, l, deviceId) }
         for (n in stored.values) if (!n.locked) take(n.syncId, SyncDoc.NOTE, n.changedAt) { was ->
             store.note(n.syncId)!!.let { note ->
                 if (was == null && isBlank(note)) null
@@ -408,6 +411,8 @@ class Syncer private constructor(
             }
             look()
             absorb()
+            // A colour can have arrived before this app knew what it was.
+            for (l in labels.values.toList()) if (docs[l.syncId]?.doc?.let { it.kind == SyncDoc.LABEL && !it.gone && looks(it, l) != l } == true) showLabel(l.syncId, report)
             val changedLabels = mergeAll(scan.files.filter { it.doc?.kind == SyncDoc.LABEL }, report)
             changedLabels.toList().forEach { showLabel(it, report) }
             joinSameNames(changedLabels, report)
@@ -503,6 +508,11 @@ class Syncer private constructor(
     /** The stamps of text that was showing and isn't now. */
     private fun replaced(before: Content, now: Content): Collection<Stamp> = now.shown().let { shown -> before.shown().filterKeys { it !in shown }.values }
 
+    /** The label with the name, colour and icon that [doc] gives it. */
+    private fun looks(doc: SyncDoc, label: StoredLabel) = label.copy(
+        name = doc.parts.text("name"), color = doc.parts["color"]?.value as? String ?: label.color, icon = doc.parts["icon"]?.value as? String ?: label.icon,
+    )
+
     private suspend fun showLabel(id: String, report: SyncReport) {
         val e = docs.getValue(id)
         val label = labels[id]
@@ -510,10 +520,10 @@ class Syncer private constructor(
             if (label != null) { store.removeLabel(id, e.doc.deletedAt ?: clock()); labels.remove(id); report.labelsChanged = true }
             return
         }
-        val name = e.doc.parts.text("name")
-        if (label?.name != name) {
-            val at = store.applyLabel(id, name, e.doc.createdAt ?: 0, e.doc.everything().latest!!)
-            labels[id] = StoredLabel(id, name, e.doc.createdAt ?: 0, at)
+        val now = looks(e.doc, label ?: StoredLabel(id, "", 0, 0))
+        if (now != label) {
+            val next = now.copy(createdAt = e.doc.createdAt ?: 0, changedAt = e.doc.everything().latest!!)
+            labels[id] = next.copy(changedAt = store.applyLabel(next))
             report.labelsChanged = true
         }
         e.localAt = labels.getValue(id).changedAt

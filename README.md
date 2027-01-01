@@ -21,7 +21,7 @@ A private notes app for Android. Your notes, checklists, photos and reminders li
 - Put a note, a checklist, today's plan or a quick-note button on your home screen with widgets.
 
 **Find it again**
-- Organise with labels, colours and pins.
+- Organise with labels, colours and pins. Give each label its own colour and icon.
 - Search everything, including the archive and trash, and filter by type, label, colour, reminders or links.
 
 ![Three phones showing Neatly: typing a reminder as "friday 10am", the notes grid, and the colour themes](docs/images/neatly-features.png)

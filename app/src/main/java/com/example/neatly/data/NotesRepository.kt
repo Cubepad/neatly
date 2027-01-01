@@ -169,7 +169,7 @@ class NotesRepository(private val context: Context, private val open: () -> Neat
             .put("version", 1)
             .put("exportedAt", System.currentTimeMillis())
             .put("labels", JSONArray().apply {
-                labelDao.getAll().forEach { put(JSONObject().put("id", it.id).put("syncId", it.syncId).put("name", it.name)) }
+                labelDao.getAll().forEach { put(JSONObject().put("id", it.id).put("syncId", it.syncId).put("name", it.name).putOpt("color", it.color).putOpt("icon", it.icon)) }
             })
             .put("notes", JSONArray().apply {
                 all.forEach { n ->
@@ -226,7 +226,8 @@ class NotesRepository(private val context: Context, private val open: () -> Neat
             val o = labelArray.getJSONObject(i)
             val name = o.getString("name")
             val syncId = SyncId.clean(o.optString("syncId"))
-            val newId = (labelsById[syncId] ?: existing[name.lowercase()])?.id ?: labelDao.save(Label(name = name, syncId = syncId))
+            val newId = (labelsById[syncId] ?: existing[name.lowercase()])?.id 
+                ?: labelDao.save(Label(name = name, syncId = syncId, color = o.optString("color").ifEmpty { null }, icon = o.optString("icon").ifEmpty { null }))
             idMap[o.getLong("id")] = newId
         }
 

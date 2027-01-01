@@ -64,6 +64,10 @@ import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.example.neatly.ui.components.tint
+import com.example.neatly.ui.components.vector
+import com.example.neatly.ui.theme.labelContainer
+import com.example.neatly.ui.theme.LocalDarkTheme
 import com.example.neatly.data.ImageStore
 import com.example.neatly.data.Label
 import com.example.neatly.data.Note
@@ -720,12 +724,14 @@ private fun SectionTitle(section: Section, labels: Map<Long, Label>, home: HomeS
         Section.Archive -> "Archive" to Icons.Rounded.Inventory2
         Section.Trash -> "Trash" to Icons.Rounded.Delete
         Section.Vault -> "Locked" to Icons.Rounded.Lock
-        is Section.ByLabel -> (labels[section.labelId]?.name ?: "Label") to Icons.AutoMirrored.Rounded.Label
+        is Section.ByLabel -> (labels[section.labelId]?.name ?: "Label") to labels[section.labelId].vector
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         val shape = MaterialShapes.Cookie6Sided.toShape()
-        Box(Modifier.size(52.dp).clip(shape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        val label = (section as? Section.ByLabel)?.let { labels[it.labelId] }
+        val behind = labelContainer(label?.color, LocalDarkTheme.current) ?: MaterialTheme.colorScheme.primaryContainer
+        Box(Modifier.size(52.dp).clip(shape).background(behind), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = label.tint(MaterialTheme.colorScheme.onPrimaryContainer))
         }
         Spacer(Modifier.width(14.dp))
         Column {
@@ -771,7 +777,7 @@ private fun FilterRow(type: NoteType, onType: (NoteType) -> Unit, labels: List<L
                     selected = selected,
                     onClick = { onSection(if (selected) Section.Notes else Section.ByLabel(label.id)) },
                     label = { Text(label.name) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, null, Modifier.size(FilterChipDefaults.IconSize)) },
+                    leadingIcon = { Icon(label.vector, null, Modifier.size(FilterChipDefaults.IconSize), tint = label.tint(LocalContentColor.current)) },
                     shape = RoundedCornerShape(corner),
                     modifier = Modifier.animateItem(),
                 )

@@ -239,7 +239,22 @@ data class Label(
     @ColumnInfo(defaultValue = "") val syncId: String = "",
     /** Last change of any kind. Set by the dao. */
     @ColumnInfo(defaultValue = "0") val changedAt: Long = 0,
+    /** One of the note colours. Null until one is chosen, which isn't the same as choosing none: see spec/sync.md. */
+    val color: String? = null,
+    /** One of [LabelIcons]. Null until one is chosen. */
+    val icon: String? = null,
 )
+
+/** The icons a label can have. The same on Windows; each app draws its own. One it doesn't know looks like the first. */
+object LabelIcons {
+    const val DEFAULT = "label"
+    val all = listOf(
+        DEFAULT, "star", "heart", "flag", "home", "work", "school", "book",
+        "idea", "person", "people", "money", "shopping", "food", "coffee", "travel",
+        "car", "calendar", "fitness", "health", "music", "film", "camera", "game",
+        "code", "tools", "nature", "pet", "globe", "key",
+    )
+}
 
 class Converters {
     @TypeConverter

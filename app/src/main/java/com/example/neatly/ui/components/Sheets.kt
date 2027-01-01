@@ -179,6 +179,7 @@ fun LabelSheet(
                             state = when (s) { true -> androidx.compose.ui.state.ToggleableState.On; false -> androidx.compose.ui.state.ToggleableState.Off; null -> androidx.compose.ui.state.ToggleableState.Indeterminate },
                             onClick = { haptics.tick(); onToggle(label.id) },
                         )
+                        Icon(label.vector, null, Modifier.padding(end = 12.dp).size(20.dp), tint = label.tint(MaterialTheme.colorScheme.onSurfaceVariant))
                         Text(
                             label.name,
                             style = MaterialTheme.typography.bodyLarge,

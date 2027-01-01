@@ -92,7 +92,7 @@ class SyncReadyTest {
         }
         val labels = db.labelDao().getAll()
         assertEquals(listOf("Work", "Home"), labels.sortedBy { it.id }.map { it.name })
-        assertTrue(labels.all { valid(it.syncId) })
+        assertTrue(labels.all { valid(it.syncId) && it.color == null && it.icon == null })
         assertEquals("older", db.versionDao().observe(4).first().single().content)
         assertTrue(notes.deletions().isEmpty())
     }
