@@ -156,7 +156,6 @@ fun NoteCard(
     previewLines: Int,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onToggleItem: (String) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     /** The note that's open in the side pane. */
@@ -257,7 +256,7 @@ fun NoteCard(
                 }
 
                 if (note.isChecklist) {
-                    ChecklistPreview(note, query, highlightColor, selectionMode, compact, onToggleItem)
+                    ChecklistPreview(note, query, highlightColor, compact)
                 } else if (note.content.isNotBlank()) {
                     val rendered = remember(note.content, previewLines, rich) { RichText.preview(note.content, previewLines, rich, BricolageTitle) }
                     Text(
@@ -305,9 +304,7 @@ private fun ChecklistPreview(
     note: Note,
     query: String,
     highlightColor: Color,
-    selectionMode: Boolean,
     compact: Boolean,
-    onToggleItem: (String) -> Unit,
 ) {
     val items = remember(note.items) { note.items.filter { it.text.isNotBlank() } }
     if (items.isEmpty()) return
@@ -321,10 +318,7 @@ private fun ChecklistPreview(
         shown.forEach { item ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !selectionMode) { onToggleItem(item.id) }
-                    .padding(start = if (item.indent > 0) 18.dp else 0.dp, top = 2.dp, bottom = 2.dp),
+                modifier = Modifier.padding(start = if (item.indent > 0) 18.dp else 0.dp, top = 2.dp, bottom = 2.dp),
             ) {
                 Icon(
                     if (item.checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,

@@ -303,7 +303,6 @@ fun HomeScreen(vm: NeatlyViewModel, onOpenDrawer: () -> Unit, showMenuButton: Bo
                                 previewLines = if (settings.layout == NotesLayout.List) (settings.showPreviewLines / 2).coerceAtLeast(2) else settings.showPreviewLines,
                                 onClick = { if (selectionMode) { haptics.tick(); vm.toggleSelect(note.id) } else { haptics.click(); vm.openNote(note.id) } },
                                 onLongClick = { haptics.longPress(); vm.toggleSelect(note.id) },
-                                onToggleItem = { haptics.tick(); vm.toggleChecklistItem(note, it) },
                             )
                         }
                     }

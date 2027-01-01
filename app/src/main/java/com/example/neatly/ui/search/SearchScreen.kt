@@ -154,7 +154,6 @@ fun SearchScreen(vm: NeatlyViewModel) {
                                     previewLines = 6,
                                     onClick = { haptics.click(); vm.rememberSearch(); vm.openNote(note.id) },
                                     onLongClick = {},
-                                    onToggleItem = { id -> haptics.tick(); vm.toggleChecklistItem(note, id) },
                                     modifier = Modifier.animateItem(),
                                 )
                             }

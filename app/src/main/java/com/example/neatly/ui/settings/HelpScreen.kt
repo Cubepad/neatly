@@ -90,7 +90,7 @@ private val Topics = listOf(
             "Ticking an item ticks its sub-items too. Give any item a due date from its ••• menu: it turns red once it's overdue.",
             "Ticked items move into a collapsible Completed section. Finish a whole list for a small celebration.",
             "The ⋮ menu can untick everything, sort items A–Z or clear the ticked ones.",
-            "You can tick items straight from the note card on the home screen.",
+            "Tap a checklist's card to open it and tick things off. To tick them from your home screen, add a Note widget.",
         ),
     ),
     HelpTopic(

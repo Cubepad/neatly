@@ -716,13 +716,6 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearReminder(note: Note) = mutate(listOf(note), "Reminder removed") { it.copy(reminderAt = null) }
 
-    fun toggleChecklistItem(note: Note, itemId: String) {
-        val item = note.items.firstOrNull { it.id == itemId } ?: return
-        val at = now()
-        // Sets the tick to what was tapped, rather than flipping whatever each copy has.
-        mutate(listOf(note), null) { it.withTick(itemId, !item.checked, at) }
-    }
-
     // ---- Labels ---------------------------------------------------------------------------
 
     fun saveLabel(label: Label) = viewModelScope.launch {
