@@ -22,7 +22,8 @@ public sealed partial class MainWindow
     private (Note? Note, string Links, bool Shown, bool Dark) _linksShown;
     private CancellationTokenSource? _reading;
     /// <summary>Stands in for the internet in the checks.</summary>
-    internal HttpMessageHandler? PreviewWeb;
+    internal static HttpMessageHandler? AnyWeb;
+    internal HttpMessageHandler? PreviewWeb { get; set { field = value; _previews = null; } } = AnyWeb;
 
     private LinkPreviews Pages => _previews ??= Store.Previews(async image =>
     {
@@ -65,6 +66,22 @@ public sealed partial class MainWindow
         catch (OperationCanceledException) { /* The links have changed, or another note is open. */ }
     }
 
+    private readonly SemaphoreSlim _pageTurns = new(4);
+    /// <summary>The page a card links to, or nothing if the card stops wanting it. A few at a time, so a long list doesn't open them all at once.</summary>
+    private async Task<LinkPreview?> PageFor(Note note, string url, Func<bool> wanted)
+    {
+        try
+        {
+            var pages = Pages;
+            var writing = note == _note || _smalls.Exists(s => s.Note == note); // The address may not be finished.
+            if (writing && !await Task.Run(() => pages.Knows(url))) await Task.Delay(1300);
+            await _pageTurns.WaitAsync();
+            try { return wanted() && _store != null && _settings.LinkPreviews ? await pages.Find(url) : null; }
+            finally { _pageTurns.Release(); }
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) { return null; }
+    }
+
     private Button PreviewCard(string url, LinkPreview? page, bool alone)
     {
         static Style Look(string key) => (Style)Application.Current.Resources[key];
@@ -103,7 +120,7 @@ public sealed partial class MainWindow
 
     private void OnPreviewsSwitch(object sender, RoutedEventArgs e) { if (_note is { } note) Act(note, () => Store.SetLinkPreviews(note, !note.ShowLinkPreviews)); }
 
-    internal void PreviewsChanged() { if (!_settings.LinkPreviews) _ = Task.Run(Pages.Clear); _linksShown = default; if (_note != null) ShowState(); }
+    internal void PreviewsChanged() { if (!_settings.LinkPreviews) _ = Task.Run(Pages.Clear); _linksShown = default; if (_note != null) ShowState(); Refresh(); }
 
     // ---- Sketches ----------------------------------------------------------------------------------
 

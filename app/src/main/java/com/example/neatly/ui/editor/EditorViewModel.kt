@@ -7,7 +7,7 @@ import com.example.neatly.data.ChecklistItem
 import com.example.neatly.data.adding
 import com.example.neatly.data.asText
 import com.example.neatly.data.groups
-import com.example.neatly.data.itemsFromText
+import com.example.neatly.data.itemsFromNote
 import com.example.neatly.data.moved
 import com.example.neatly.data.without
 import com.example.neatly.data.toggled
@@ -194,7 +194,7 @@ class EditorViewModel(
         } else {
             n.copy(
                 isChecklist = true,
-                items = itemsFromText(n.content).ifEmpty { listOf(ChecklistItem()) },
+                items = itemsFromNote(n.content).ifEmpty { listOf(ChecklistItem()) },
                 content = "",
             )
         }

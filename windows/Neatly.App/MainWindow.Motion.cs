@@ -167,7 +167,20 @@ public sealed partial class MainWindow
     internal void AddItemFirst() => AddItem(_note!, null, "Sand the doors");
     internal void ShowNothing() => Shut();
     internal bool SettingsShown => _page == Options;
+    /// <summary>Makes the page arrive again before it has settled, and says where that leaves it.</summary>
+    internal async Task<(double, float)> ArriveTwice()
+    {
+        Motion.Enter(Page, 28); await Task.Delay(50); Motion.Enter(Page, 28); await Task.Delay(700);
+        return (Math.Round(Page.Opacity, 2), MathF.Round(Page.Translation.Y, 1));
+    }
+    internal (bool, double) SaidShown => (Toast.IsOpen, Math.Round(Toast.Opacity, 2));
+    internal string PageOnCard(Note n) => _rows.TryGetValue(n, out var r) && r.HasPage == Visibility.Visible ? $"{r.Title}|{r.Preview}|{r.PageTitle}|{r.PageAbout}" : "";
+    internal void Turn() => OnTurn(TurnButton, new());
+    internal string TurnSays => TurnButton.Label;
+    internal bool ShowsList => ChecklistScroll.Visibility == Visibility.Visible && Editor.Visibility == Visibility.Collapsed;
     internal bool HelpShown => _page == Guide;
+    internal void OpenHelp() => Guide.OpenFirst();
+    internal double HelpLeft => Math.Round(Guide.TopicsLeft, 1);
     internal SettingsPage SettingsPane => Options;
     internal string PreviewTexts => Previews.Visibility != Visibility.Visible ? "" : string.Join("\n", PreviewRow.Children.OfType<Button>().SelectMany(b => ((StackPanel)((Grid)b.Content).Children[1]).Children.OfType<TextBlock>()).Select(t => t.Text));
     internal bool PreviewsOpen => PreviewScroll.Visibility == Visibility.Visible;

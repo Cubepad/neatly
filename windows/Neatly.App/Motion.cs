@@ -36,7 +36,7 @@ internal static class Motion
     {
         var a = Maker.CreateScalarKeyFrameAnimation();
         a.InsertKeyFrame(0, 0);
-        a.InsertKeyFrame(1, (float)e.Opacity, Settle(Maker));
+        a.InsertKeyFrame(1, 1, Settle(Maker)); // Not its own opacity: after FadeOut that's nothing, so it would stay invisible.
         Start(e, a, "Opacity", ms, after);
     }
 

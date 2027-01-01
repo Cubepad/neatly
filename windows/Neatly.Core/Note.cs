@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -17,7 +18,7 @@ public static partial class SyncId
 /// One note, reading and writing its JSON directly, so fields this version doesn't know about are kept.
 /// Changing the text or list moves <see cref="UpdatedAt"/>. Pins, colours and labels don't, as on Android.
 /// </summary>
-public sealed class Note
+public sealed partial class Note
 {
     private JsonObject _json;
     private string _title, _content;
@@ -207,6 +208,50 @@ public sealed class Note
         if (_json["items"] is not JsonArray all || all.SequenceEqual(order)) return;
         all.Clear();
         foreach (var i in order) all.Add((JsonNode)i);
+        Touch();
+    }
+
+    [GeneratedRegex(@"\s*\(due (\d{4}-\d{2}-\d{2})\)$", RegexOptions.CultureInvariant)] private static partial Regex DueInText();
+    [GeneratedRegex(@"^(?:[-*•]\s+)?(?:(☑|\[[xX]])|(☐|\[ ]))\s*|^[-*•]\s+", RegexOptions.CultureInvariant)] private static partial Regex MarkInText();
+
+    /// <summary>Makes a list of its text, one item per line. The same rules as itemsFromText on Android.</summary>
+    public void TurnIntoList()
+    {
+        if (IsChecklist) return;
+        var items = new JsonArray();
+        foreach (var l in RichText.Strip(Content).ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = l.StartsWith("▍ ", StringComparison.Ordinal) ? l[2..] : l; // That's how a quote is shown.
+            var inner = line.Trim();
+            var mark = MarkInText().Match(inner);
+            var words = inner[mark.Length..];
+            var due = DueInText().Match(words);
+            DateOnly? day = due.Success && DateOnly.TryParseExact(due.Groups[1].Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+            if (day != null) words = words[..due.Index];
+            if (string.IsNullOrWhiteSpace(words)) continue;
+            var json = new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["text"] = words.Trim(), ["checked"] = mark.Groups[1].Success };
+            if (items.Count > 0 && (line.StartsWith("  ", StringComparison.Ordinal) || line.StartsWith('\t'))) json["indent"] = 1;
+            items.Add((JsonNode)json);
+            if (day != null) new ChecklistItem(this, json).Due = day;
+        }
+        _json["items"] = items;
+        _json["isChecklist"] = true;
+        _json["content"] = _content = "";
+        if (items.Count == 0) InsertItem(0);
+        Touch();
+    }
+
+    /// <summary>Writes its list out as text. Ticks, due dates and sub-items are kept, so turning it back loses nothing.</summary>
+    public void TurnIntoText()
+    {
+        if (!IsChecklist) return;
+        var written = Items.Where(i => !string.IsNullOrWhiteSpace(i.Text)).ToList();
+        var ticks = written.Any(i => i.Checked);
+        var text = string.Join('\n', written.Select(i => new string(' ', 4 * i.Indent) + (!ticks ? "" : i.Checked ? "☑ " : "☐ ") + i.Text
+            + (i.Due is { } due ? $" (due {due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)})" : "")));
+        _json["items"] = new JsonArray();
+        _json["isChecklist"] = false;
+        _json["content"] = _content = text;
         Touch();
     }
 

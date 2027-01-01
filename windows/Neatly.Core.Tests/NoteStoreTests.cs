@@ -111,6 +111,35 @@ public sealed class NoteStoreTests : IDisposable
     }
 
     [Fact]
+    public void TurningAListIntoTextAndBackLosesNothing()
+    {
+        using var s = Open();
+        var l = s.Create(checklist: true); var due = new DateOnly(2026, 12, 31);
+        l.Items[0].Text = "Paint"; var under = l.InsertItem(1, 1); under.Text = "Buy primer"; under.Due = due; l.Tick(l.Items[0], true);
+        var tidy = l.InsertItem(2); tidy.Text = "Tidy - and sweep"; tidy.Due = due; l.InsertItem(3);
+        (string, bool, int, DateOnly?)[] All() => [.. l.Items.Select(i => (i.Text, i.Checked, i.Indent, i.Due))];
+        var before = All()[..3];
+        l.TurnIntoText();
+        Assert.Equal("☑ Paint\n    ☑ Buy primer (due 2026-12-31)\n☐ Tidy - and sweep (due 2026-12-31)", l.Content);
+        Assert.Empty(l.Items);
+        l.TurnIntoList();
+        Assert.Equal(before, All());
+        Assert.Equal("", l.Content);
+    }
+
+    [Theory]
+    [InlineData("- [x] Done\n- [ ] Not\n* Star\n\n  • Under\n-5 degrees\nCall (due soon)", "x Done|Not|Star|>Under|-5 degrees|Call (due soon)")]
+    [InlineData("# Trip\n- **Pastéis** in ==Belém==\r\n> Pack light!\n* [ ] `code`\n[[Lisbon]]", "Trip|Pastéis in Belém|Pack light!|code|Lisbon")]
+    [InlineData("  \n ", "")]
+    public void TextBecomesAList(string text, string list)
+    {
+        using var s = Open();
+        var n = Write(s, "A", text); n.TurnIntoList();
+        Assert.True(n.IsChecklist);
+        Assert.Equal(list, string.Join("|", n.Items.Select(i => (i.Checked ? "x " : "") + (i.Indent > 0 ? ">" : "") + i.Text)));
+    }
+
+    [Fact]
     public void TidyingAList()
     {
         using var s = Open();

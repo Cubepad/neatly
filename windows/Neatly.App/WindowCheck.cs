@@ -34,6 +34,7 @@ internal static class WindowCheck
         MainWindow Start(string? folder = null)
         {
             if (folder == null) folders.Add(folder = Path.Combine(Path.GetTempPath(), "neatly-check-" + Guid.NewGuid()));
+            MainWindow.AnyWeb ??= new Pictures.PretendWeb([]); // Nothing here should open real pages.
             var w = new MainWindow(folder); opened(w); w.Activate();
             return w;
         }
@@ -56,6 +57,30 @@ internal static class WindowCheck
         }
         async Task At(int start, int end) { e.Box.Document.Selection.SetRange(start, end); await Settle(); }
 
+                async Task Dialog(ContentDialogButton press, Action<FrameworkElement>? first = null)
+                {
+                    for (var i = 0; i < 60; i++)
+                    {
+                        await Task.Delay(50);
+                        if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(window.Content.XamlRoot).Select(p => Inside<ContentDialog>(p.Child)).OfType<ContentDialog>().FirstOrDefault() is not { } d) continue;
+                        await Task.Delay(250); first?.Invoke((FrameworkElement)d.Content);
+                        var name = press switch { ContentDialogButton.Primary => "PrimaryButton", ContentDialogButton.Secondary => "SecondaryButton", _ => "CloseButton" };
+                        var b = Named(d, name)!; ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(b)).Invoke(); await Task.Delay(400); return;
+                    }
+                    Check("a dialog was expected", true, false);
+                }
+                static T? Inside<T>(DependencyObject? o) where T : class
+                {
+                    if (o is T t) return t; if (o == null) return null;
+                    for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(o); i++) if (Inside<T>(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(o, i)) is { } f) return f;
+                    return null;
+                }
+                static Button? Named(DependencyObject o, string name)
+                {
+                    if (o is Button b && b.Name == name) return b;
+                    for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(o); i++) if (Named(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(o, i), name) is { } f) return f;
+                    return null;
+                }
         try
         {
             var first = window;
@@ -96,17 +121,37 @@ internal static class WindowCheck
                 Directory.Delete(to, true); Check("a folder that has gone is said", (false, "its folder isn't there"), (await window.BackUpNow(asked: false), choices.BackupProblem)); choices.BackupEvery = 0;
 
                 // Help.
-                window.GoHome(); await Settle(); window.ShowHelp(); await Settle(); Check("Help is a page", true, window.HelpShown); window.Back(); await Settle(); await Settle(); Check("and back leaves it", false, window.HelpShown);
+                window.GoHome(); await Settle(); window.ShowHelp(); await Settle(); Check("Help is a page", true, window.HelpShown); var left = window.HelpLeft; window.OpenHelp(); await Task.Delay(600); Check("opening a topic doesn't move the page sideways", left, window.HelpLeft); window.Back(); await Settle(); await Settle(); Check("and back leaves it", false, window.HelpShown);
+
+                Check("something that arrives twice still ends in its place", (1.0, 0f), await window.ArriveTwice());
+
+                // Version history, from its button.
+                var old = store.Create(); old.Title = "Old"; old.Content = "first"; store.Save(old); window.Open(old); await Settle(); await window.PressHistory(); await Settle(); Check("with no earlier versions it says so", true, window.Said.StartsWith("No earlier versions"));
+                window.UndoLast(); await Task.Delay(500); await window.PressHistory(); await Task.Delay(600); Check("and says so again the next time", (true, 1.0), window.SaidShown);
+                var was = NoteStore.Snapshot(old); old.Content = "second"; store.Close(old, was); window.GoHome(); window.Open(old); await Settle(); await window.PressHistory(); await Dialog(ContentDialogButton.Primary); await Settle(); Check("an earlier version can be put back from the list", "first", old.Content);
 
                 // Link previews.
                 var web = new Pictures.PretendWeb(await SyncCheck.Picture(300, 200, false)); window.PreviewWeb = web;
                 var links = store.Create(); links.Content = "https://example.com/cabins and https://gone.example.net/x"; store.Save(links); window.Open(links);
+                await Until(() => window.PageOnCard(links).Contains("Lakeside")); Check("its card shows the page too", "https://example.com/cabins and https://gone.example.net/x||Lakeside cabins for two to six people|Cabin Club", window.PageOnCard(links));
                 await Until(() => window.PreviewTexts.Contains("Lakeside")); Check("a link shows its page", true, window.PreviewTexts.Contains("Lakeside cabins for two to six people"));
                 Check("and one that can't be read shows its address", true, window.PreviewTexts.Contains("gone.example.net/x")); var asked = web.Asked;
                 window.GoHome(); window.Open(links); await Task.Delay(300); Check("a page isn't read twice", asked, web.Asked);
                 window.TogglePreviews(); await Settle(); Check("previews can be hidden for a note", (false, false, "Show previews"), (links.ShowLinkPreviews, window.PreviewsOpen, window.PreviewsAsk)); window.TogglePreviews();
+                var bare = store.Create(); bare.Content = "https://example.com/bare"; store.Save(bare); window.GoHome(); await Until(() => window.PageOnCard(bare).Contains("Lakeside"));
+                Check("a note that's only a link isn't shown as an address", "example.com||Lakeside cabins for two to six people|Wood stoves, rowing boats and no wifi. Open from April.", window.PageOnCard(bare));
+                var typed = store.Create(); window.Open(typed); var soFar = web.Asked; typed.Content = "https://example.com/hal"; store.Save(typed); window.SaveNow(); await Task.Delay(300); typed.Content = "https://example.com/half"; store.Save(typed); window.GoHome(); await Until(() => window.PageOnCard(typed).Contains("Lakeside")); await Task.Delay(1500);
+                Check("an address that's still being typed isn't opened", soFar + 2, web.Asked); asked = web.Asked;
                 choices.LinkPreviews = false; window.PreviewsChanged(); await Settle(); var other = store.Create(); other.Content = "https://example.com/another"; store.Save(other); window.Open(other); await Task.Delay(300);
-                Check("turned off, nothing is read", (asked, ""), (web.Asked, window.PreviewTexts)); choices.LinkPreviews = true;
+                Check("turned off, nothing is read", (asked, "", ""), (web.Asked, window.PreviewTexts, window.PageOnCard(links) + window.PageOnCard(other))); choices.LinkPreviews = true;
+
+                // Turning a note into a list and back.
+                var plan = store.Create(); plan.Title = "Plan"; plan.Content = "# Trip\n- **Book** the train\n\n> Pack light!"; store.Save(plan); window.Open(plan); await Settle(); window.Turn(); await Settle();
+                Check("a note becomes a checklist", (true, true, "Trip,Book the train,Pack light!", "Turn into text"), (plan.IsChecklist, window.ShowsList, string.Join(",", plan.Items.Select(i => i.Text)), window.TurnSays));
+                Check("what it said before is in its history", "# Trip\n- **Book** the train\n\n> Pack light!", store.Versions(plan)[0].Content);
+                window.UndoLast(); await Settle(); Check("that can be undone", (false, false, "# Trip\n- **Book** the train\n\n> Pack light!"), (plan.IsChecklist, window.ShowsList, plan.Content));
+                window.Turn(); await Settle(); plan.Tick(plan.Items[1], true); store.Save(plan); window.Turn(); await Settle(); Check("and back into text", "☐ Trip\n☑ Book the train\n☐ Pack light!", plan.Content);
+                var empty = store.Create(); window.Open(empty); await Settle(); window.Turn(); await Settle(); Check("an empty note can become a list too", (true, true, 1), (store.Has(empty), window.ShowsList, empty.Items.Count)); window.GoHome();
 
                 // Sketches.
                 window.Open(other); window.Sketch(); await Settle(); var pad = window.Pad!; await Pictures.Doodle(pad); Check("lines are drawn", 5, pad.Count);
@@ -127,30 +172,6 @@ internal static class WindowCheck
                 if (window != first) window.RequestClose(); window = Start(); e = window.TextEditor; await Task.Delay(300);
                 var store = window.Notes!; byte[] secret = [1, 2, 3]; var (asks, afresh, answer) = (0, false, HelloAnswer.Yes);
                 Hello.Pretend = f => { asks++; afresh = f; return (answer, answer == HelloAnswer.Yes ? secret : null); };
-                async Task Dialog(ContentDialogButton press, Action<FrameworkElement>? first = null)
-                {
-                    for (var i = 0; i < 60; i++)
-                    {
-                        await Task.Delay(50);
-                        if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(window.Content.XamlRoot).Select(p => Inside<ContentDialog>(p.Child)).OfType<ContentDialog>().FirstOrDefault() is not { } d) continue;
-                        await Task.Delay(250); first?.Invoke((FrameworkElement)d.Content);
-                        var name = press switch { ContentDialogButton.Primary => "PrimaryButton", ContentDialogButton.Secondary => "SecondaryButton", _ => "CloseButton" };
-                        var b = Named(d, name)!; ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(b)).Invoke(); await Task.Delay(400); return;
-                    }
-                    Check("a dialog was expected", true, false);
-                }
-                static T? Inside<T>(DependencyObject? o) where T : class
-                {
-                    if (o is T t) return t; if (o == null) return null;
-                    for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(o); i++) if (Inside<T>(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(o, i)) is { } f) return f;
-                    return null;
-                }
-                static Button? Named(DependencyObject o, string name)
-                {
-                    if (o is Button b && b.Name == name) return b;
-                    for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(o); i++) if (Named(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(o, i), name) is { } f) return f;
-                    return null;
-                }
                 string Listed() => string.Join(",", window.Rows.Select(r => r.Title));
                 Note Make(string title, string text) { var n = store.Create(); n.Title = title; n.Content = text; store.Save(n); return n; }
                 var diary = Make("Diary", "Dear https://example.com/x"); var plain = Make("Plain", "see [[Diary]]"); store.SetPinned(diary, true);

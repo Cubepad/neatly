@@ -4,6 +4,7 @@ import com.example.neatly.data.ChecklistItem
 import com.example.neatly.data.adding
 import com.example.neatly.data.asText
 import com.example.neatly.data.groups
+import com.example.neatly.data.itemsFromNote
 import com.example.neatly.data.itemsFromText
 import com.example.neatly.data.moved
 import com.example.neatly.data.without
@@ -84,6 +85,11 @@ class ChecklistTest {
 
     @Test fun aListWithNothingTickedIsPlainLines() {
         assertEquals("Milk\n    Oat", listOf(ChecklistItem(text = "Milk"), ChecklistItem(text = "Oat", indent = 1)).asText())
+    }
+
+    @Test fun aListHasNoneOfTheTextsFormatting() {
+        val l = itemsFromNote("# Trip\n- **Pastéis** in ==Belém==\n> Pack light!\n* [ ] `code`\n[[Lisbon]]")
+        assertEquals(listOf("Trip", "Pastéis in Belém", "Pack light!", "code", "Lisbon"), l.map { it.text })
     }
 
     @Test fun textFromElsewhereBecomesAList() {

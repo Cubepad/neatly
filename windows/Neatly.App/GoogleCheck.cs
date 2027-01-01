@@ -40,6 +40,7 @@ internal static class GoogleCheck
         var pages = 0; var answers = true;
         Google.OpenBrowser = page => { pages++; if (answers) _ = drive.Browser(page); };
 
+        MainWindow.AnyWeb ??= new Pictures.PretendWeb([]); // Nothing here should open real pages.
         var keep = new MainWindow(Path.Combine(root, "keep")); keep.Activate(); // The app ends with its last window.
         MainWindow Start() { var w = new MainWindow(mine); opened(w); w.Activate(); return w; }
         async Task Shot(UIElement what, string name) { await Task.Delay(400); await Pictures.Take(what, Path.Combine(shots, name + ".png")); }

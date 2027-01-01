@@ -189,7 +189,8 @@ public sealed partial class MainWindow
             if (b is AppBarButton a) a.Label = name; else if (b is AppBarToggleButton t) t.Label = name;
             ToolTipService.SetToolTip((DependencyObject)b, name);
         }
-        foreach (var e in (UIElement[])[PinButton, RemindButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton, TemplateButton, SketchButton, ShareButton, FloatButton, LockButton]) Show(e, !n.IsTrashed);
+        foreach (var e in (UIElement[])[PinButton, RemindButton, PhotoButton, ColorButton, LabelButton, ArchiveButton, DuplicateButton, HistoryButton, TemplateButton, SketchButton, ShareButton, FloatButton, LockButton, TurnButton]) Show(e, !n.IsTrashed);
+        (TurnButton.Label, TurnIcon.Glyph) = n.IsChecklist ? ("Turn into text", "\uE8E4") : ("Turn into a checklist", "\uE9D5");
         // These would make copies that aren't locked, or show it elsewhere.
         var locked = Store.IsLocked(n);
         if (locked) foreach (var e in (UIElement[])[PinButton, ArchiveButton, DuplicateButton, HistoryButton, TemplateButton, ShareButton, FloatButton]) Show(e, false);
@@ -306,6 +307,14 @@ public sealed partial class MainWindow
 
     // ---- Earlier versions --------------------------------------------------------------------
 
+    /// <summary>Presses it in the three dots' menu, as a person would.</summary>
+    internal async Task PressHistory()
+    {
+        Actions.IsOpen = true;
+        await Task.Delay(600);
+        ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)new Microsoft.UI.Xaml.Automation.Peers.AppBarButtonAutomationPeer(HistoryButton)).Invoke();
+    }
+
     private async void OnHistory(object sender, RoutedEventArgs e)
     {
         if (_note is not { } note) return;
@@ -333,13 +342,36 @@ public sealed partial class MainWindow
 
     internal void RestoreVersion(Note note, NoteVersion version)
     {
+        if (Rewrite(note, () => note.Restore(version))) Say("Earlier version restored");
+    }
+
+    /// <summary>Changes all of the open note at once, and shows it afresh. What it said before goes in its history.</summary>
+    private bool Rewrite(Note note, Action change)
+    {
         // Leaving puts what's there now in the history first. It would delete an empty note, so stay in those.
+        CatchUp();
         var before = note.IsBlank && note == _note ? _opened! : NoteStore.Snapshot(note);
-        if (!note.IsBlank && !Leave()) return;
-        note.Restore(version);
-        if (Try(() => Store.Close(note, before))) Say("Earlier version restored");
+        if (!note.IsBlank && !Leave()) return false;
+        change();
+        var saved = note.IsBlank || Try(() => Store.Close(note, before));
         (_note, _opened) = (null, null);
         Open(note);
+        return saved;
+    }
+
+    private void OnTurn(object sender, RoutedEventArgs e)
+    {
+        if (_note is not { IsTrashed: false } note) return;
+        SaveNow();
+        var (before, blank) = (NoteStore.Snapshot(note), note.IsBlank);
+        if (!Rewrite(note, note.IsChecklist ? note.TurnIntoText : note.TurnIntoList) || blank) return;
+        Say(note.IsChecklist ? "Turned into a checklist" : "Turned into text", undo: () =>
+        {
+            if (!Store.Has(note) || note.IsTrashed) return;
+            if (note == _note) { Rewrite(note, () => note.Restore(before)); return; }
+            note.Restore(before);
+            if (Try(() => Store.Save(note))) Refresh();
+        });
     }
 
     // ---- Formatting buttons ------------------------------------------------------------------

@@ -32,6 +32,7 @@ internal static class Pictures
         var folder = Path.Combine(Path.GetTempPath(), "neatly-pictures-" + Guid.NewGuid());
         try
         {
+            MainWindow.AnyWeb = new PretendWeb(await Lake(600, 400));
             var window = new MainWindow(folder); opened(window); window.Activate();
             var root = (FrameworkElement)window.Content; var store = window.Notes!;
             var scale = root.XamlRoot?.RasterizationScale ?? 1;
@@ -129,6 +130,12 @@ internal static class Pictures
                 window.SearchBox.Text = "zebra"; await Shot("search-nothing");
                 window.Narrow(new(), null); window.SearchBox.Text = ""; await Task.Delay(200);
                 Size(860, 600); window.Narrow(new() { Links = true }, null); await Shot("search-small"); window.PickAll(); await Shot("picking-small"); window.StopPicking(); window.Narrow(new(), null); Size(1240, 800);
+            }
+            if (part == "history")
+            {
+                window.Open(trip); await window.PressHistory(); await Task.Delay(700); await Shot("none");
+                await Task.Delay(9000); await window.PressHistory(); await Task.Delay(700); await Shot("again");
+                window.UndoLast(); window.ShowHelp(); await Shot("help-1"); window.OpenHelp(); await Shot("help-2");
             }
             if (part == "locked")
             {

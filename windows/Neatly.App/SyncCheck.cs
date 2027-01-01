@@ -38,6 +38,7 @@ internal static class SyncCheck
         string mine = Path.Combine(root, "mine"), theirs = Path.Combine(root, "theirs"), shared = Path.Combine(root, "shared");
         Directory.CreateDirectory(shared);
         var shots = Path.GetDirectoryName(Path.GetFullPath(report))!;
+        MainWindow.AnyWeb ??= new Pictures.PretendWeb([]); // Nothing here should open real pages.
         var keep = new MainWindow(Path.Combine(root, "keep")); keep.Activate(); // The app ends with its last window.
         MainWindow Start() { var w = new MainWindow(mine); opened(w); w.Activate(); return w; }
         async Task Shot(UIElement what, string name)

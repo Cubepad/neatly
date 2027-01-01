@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Border Background="{ThemeResource SheetBrush}" CornerRadius="{ThemeResource OverlayCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}">
         <ScrollViewer x:Name="Scroll">
+            <Grid><!-- Without this, the page moves sideways when something in it gets wider. -->
             <StackPanel MaxWidth="760" Padding="40,36,40,40">
                 <TextBlock Text="Help" Style="{StaticResource BigTitleText}" FontSize="36" AutomationProperties.HeadingLevel="Level1" />
                 <TextBlock Text="Press F1 any time to come back here." Style="{StaticResource QuietText}" FontSize="16" LineHeight="24" Margin="0,8,0,20" />
@@ -12,6 +13,7 @@
                 <TextBlock Text="Keyboard shortcuts" Style="{StaticResource HeadingText}" AutomationProperties.HeadingLevel="Level2" />
                 <Border Style="{StaticResource RowPanel}" Padding="20,12"><StackPanel x:Name="Keys" /></Border>
             </StackPanel>
+            </Grid>
         </ScrollViewer>
     </Border>
 </UserControl>

@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Border Background="{ThemeResource SheetBrush}" CornerRadius="{ThemeResource OverlayCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}">
         <ScrollViewer>
+            <Grid><!-- Without this, the page moves sideways when something in it gets wider. -->
             <StackPanel MaxWidth="760" Padding="40,36,40,40">
                 <TextBlock Text="The same notes on every device" Style="{StaticResource BigTitleText}" FontSize="36" AutomationProperties.HeadingLevel="Level1" />
                 <TextBlock Text="Sync keeps your phone, tablet and PC up to date with each other. It's free." Style="{StaticResource QuietText}" FontSize="16" LineHeight="24" Margin="0,8,0,24" />
@@ -55,6 +56,7 @@
                 <TextBlock Text="Notes, checklists, photos, labels and reminders sync. Locked notes don't: they stay on the device where you locked them."
                            Style="{StaticResource QuietText}" Margin="0,32,0,0" />
             </StackPanel>
+            </Grid>
         </ScrollViewer>
     </Border>
 </UserControl>

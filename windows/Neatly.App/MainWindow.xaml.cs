@@ -426,7 +426,7 @@ public sealed partial class MainWindow : Window
         if (_store == null) return;
         foreach (var s in _smalls.ToList()) s.Look();
         Went();
-        var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, width: _photoWidth), name => Store.Photos.Ratio(name))).ToList();
+        var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, width: _photoWidth), name => Store.Photos.Ratio(name), PageFor)).ToList();
         foreach (var gone in _rows.Keys.Where(n => !Store.Has(n)).ToList()) _rows.Remove(gone);
         if (Picking && _picks.RemoveWhere(n => !wanted.Any(r => r.Note == n)) > 0) { Later(ShowPicks); }
         void Fill()
@@ -480,6 +480,7 @@ public sealed partial class MainWindow : Window
     private void Hold()
     {
         var held = _all.Take(_room).ToList();
+        NoteRow.ShowPages = _settings.LinkPreviews;
         foreach (var row in held.OfType<NoteRow>()) { row.Update(Store, Dark); row.Mark(Picking, _picks.Contains(row.Note)); }
         Arrange(_cards, held);
     }

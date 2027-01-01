@@ -175,6 +175,34 @@ public sealed partial class LinkPreviews : IDisposable
     {
         var (kept, at) = await Task.Run(() => Kept(url), stop);
         if (kept != null && DateTime.UtcNow - at is var age && age >= TimeSpan.Zero && age < (kept.Failed ? FailedFor : FreshFor)) return kept;
+        Task<LinkPreview> reading;
+        lock (_reading)
+        {
+            if (_reading.TryGetValue(url, out var other)) reading = other.Page;
+            else
+            {
+                var forgotten = new CancellationTokenSource();
+                reading = Look(url, kept, forgotten.Token);
+                if (!reading.IsCompleted) _reading[url] = (reading, forgotten);
+            }
+        }
+        return await reading.WaitAsync(stop);
+    }
+
+    /// <summary>The pages being read now. A note and its card want the same one, and it's only asked for once.</summary>
+    private readonly Dictionary<string, (Task<LinkPreview> Page, CancellationTokenSource Forgotten)> _reading = [];
+
+    /// <summary>Whether a page has been read before, so showing it doesn't need the internet.</summary>
+    public bool Knows(string url) => Kept(url).Item1 is { Failed: false };
+
+    private async Task<LinkPreview> Look(string url, LinkPreview? kept, CancellationToken stop)
+    {
+        try { return await Read(url, kept, stop); }
+        finally { lock (_reading) _reading.Remove(url); }
+    }
+
+    private async Task<LinkPreview> Read(string url, LinkPreview? kept, CancellationToken stop)
+    {
         LinkPreview found;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
         limit.CancelAfter(Limit);
@@ -189,7 +217,7 @@ public sealed partial class LinkPreviews : IDisposable
             if (kept is { Failed: false }) return kept; // What was there before is better than nothing.
             found = new(url, Uri.TryCreate(url, UriKind.Absolute, out var u) ? Host(u) : url, Failed: true);
         }
-        await Task.Run(() => Keep(found), CancellationToken.None);
+        await Task.Run(() => { lock (_reading) { stop.ThrowIfCancellationRequested(); Keep(found); } }, CancellationToken.None);
         return found;
     }
 
@@ -262,13 +290,22 @@ public sealed partial class LinkPreviews : IDisposable
     /// <summary>Forgets these pages, as the note that linked to them has been locked.</summary>
     public void Forget(IEnumerable<string> urls)
     {
-        foreach (var u in urls) try { File.Delete(At(u)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        lock (_reading)
+            foreach (var u in urls)
+            {
+                if (_reading.TryGetValue(u, out var now)) now.Forgotten.Cancel();
+                try { File.Delete(At(u)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
     }
 
     /// <summary>Forgets every page.</summary>
     public void Clear()
     {
-        if (!Directory.Exists(_folder)) return;
-        foreach (var f in Directory.GetFiles(_folder, "*.preview")) try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        lock (_reading)
+        {
+            foreach (var (_, forgotten) in _reading.Values.ToList()) forgotten.Cancel();
+            if (!Directory.Exists(_folder)) return;
+            foreach (var f in Directory.GetFiles(_folder, "*.preview")) try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
     }
 }

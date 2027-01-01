@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Neatly.Core;
@@ -35,7 +36,7 @@ public sealed partial class RowItem(string text, bool done, int indent, string d
 internal readonly record struct CardLook(int Lines, int Items, int TitleLines, int Labels);
 
 /// <summary>How a note looks in the list.</summary>
-public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> loadPhoto, Func<string, double?> photoRatio) : INotifyPropertyChanged
+public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> loadPhoto, Func<string, double?> photoRatio, Func<Note, string, Func<bool>, Task<LinkPreview?>> loadPage) : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
     public Note Note { get; } = note;
@@ -91,7 +92,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
     private bool _far;
     /// <summary>Whether its card is well out of sight. Those can let go of their photos.</summary>
-    internal bool Far { get => _far; set { if (value == _far) return; _far = value; if (!value && Note.Photos.FirstOrDefault() != _photoName) PropertyChanged?.Invoke(this, new(nameof(Photo))); } }
+    internal bool Far { get => _far; set { if (value == _far) return; _far = value; if (!value && Note.Photos.FirstOrDefault() != _photoName) PropertyChanged?.Invoke(this, new(nameof(Photo))); if (!value) AskForPage(); } }
 
     /// <summary>The first photo. Only loaded for cards in the list that aren't far away.</summary>
     public ImageSource? Photo
@@ -123,11 +124,72 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
         PropertyChanged?.Invoke(this, new(nameof(Photo)));
     }
 
+    // ---- The first page it links to ----------------------------------------------------------------
+
+    /// <summary>Whether link previews are on in Settings.</summary>
+    internal static bool ShowPages { get; set; } = true;
+    public Visibility HasPage { get; private set; } = Visibility.Collapsed;
+    public string PageTitle { get; private set; } = "";
+    public string PageAbout { get; private set; } = "";
+    /// <summary>Until there's a picture, or if there's none, the site's first letter stands in for it.</summary>
+    public string PageLetter { get; private set; } = "";
+    public Brush? PageFill { get; private set; }
+    private string? _searched, _link, _pageUrl, _asking;
+    private LinkPreview? _page;
+    private ImageSource? _pagePicture;
+
+    /// <summary>The first web address in its text. Looked for again only when the text has changed.</summary>
+    private string? Link()
+    {
+        if (_searched != Note.Content) (_searched, _link) = (Note.Content, RichText.LinkSpans(Note.Content).Select(l => l.Url).FirstOrDefault());
+        return _link;
+    }
+
+    private static string Host(string url) => Uri.TryCreate(url, UriKind.Absolute, out var at) ? LinkPreviews.Host(at) : url;
+
+    private void ShowPage(string? url, bool dark)
+    {
+        if (url != _pageUrl) (_pageUrl, _page, _pagePicture) = (url, null, null);
+        HasPage = url == null ? Visibility.Collapsed : Visibility.Visible;
+        (PageTitle, PageAbout, PageLetter, PageFill) = ("", "", "", null);
+        if (url == null) return;
+        var (host, address) = (Host(url), url[(url.IndexOf("://", StringComparison.Ordinal) + 3)..].TrimEnd('/'));
+        PageTitle = _page?.Title ?? address;
+        var site = _page?.Site is { Length: > 0 } s ? s : host;
+        PageAbout = Title == host && _page?.Description is { } about ? about : site != PageTitle ? site : "Web page";
+        PageLetter = _pagePicture == null ? host[..1].ToUpperInvariant() : "";
+        PageFill = _pagePicture == null ? Palette.Theme("MintBrush", dark) : new ImageBrush { ImageSource = _pagePicture, Stretch = Stretch.UniformToFill };
+        AskForPage();
+    }
+
+    private bool _darkPage;
+    /// <summary>Reads the page, unless the card is out of sight.</summary>
+    private async void AskForPage()
+    {
+        if (_pageUrl is not { } url || _far || _page != null || _asking == url) return;
+        _asking = url;
+        var found = await loadPage(Note, url, () => url == _pageUrl && !_far);
+        if (_asking == url) _asking = null;
+        if (found == null || url != _pageUrl) return;
+        _page = found with { Picture = null };
+        if (found.Picture is { } bytes)
+            try
+            {
+                var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+                await bitmap.SetSourceAsync(new MemoryStream(bytes).AsRandomAccessStream());
+                if (url != _pageUrl) return;
+                _pagePicture = bitmap;
+            }
+            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException) { /* The letter stays. */ }
+        ShowPage(url, _darkPage);
+        foreach (var p in (string[])[nameof(PageTitle), nameof(PageAbout), nameof(PageLetter), nameof(PageFill)]) PropertyChanged?.Invoke(this, new(p));
+    }
+
     /// <summary>It's arrived, or its card has grown, so load it again.</summary>
     public void ForgetPhoto() => _photoName = null;
 
     /// <summary>Screen readers read this out for the row.</summary>
-    public override string ToString() => string.Join(", ", ((IEnumerable<string>)[HasBox == Visibility.Collapsed ? "" : IsPicked == Visibility.Visible ? "Selected" : "Not selected", Title, Pinned == Visibility.Visible ? "pinned" : "", Reminder.Length > 0 ? "reminder " + Reminder : "", Preview, _left, _count, When, .. _labels.Select(l => l.Name)]).Where(s => s.Length > 0));
+    public override string ToString() => string.Join(", ", ((IEnumerable<string>)[HasBox == Visibility.Collapsed ? "" : IsPicked == Visibility.Visible ? "Selected" : "Not selected", Title, Pinned == Visibility.Visible ? "pinned" : "", Reminder.Length > 0 ? "reminder " + Reminder : "", Preview, PageTitle.Length > 0 ? "links to " + PageTitle : "", _left, _count, When, .. _labels.Select(l => l.Name)]).Where(s => s.Length > 0));
     private List<(string, bool Checked, int Indent, string Due, bool Late)> _items = [];
     private string _left = "", _count = "";
     private List<LabelChip> _labels = [];
@@ -140,7 +202,10 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
         var body = Note.IsChecklist
             ? string.Join(", ", items.Where(i => !i.Checked && i.Text.Length > 0).Select(i => i.Text).Take(8))
             : RichText.Strip(Note.Content.Length > 900 ? Note.Content[..900] : Note.Content);
-        Title = Note.Title.Trim().Length > 0 ? Line(Note.Title) : body.Trim().Length > 0 ? Line(body.TrimStart().Split('\n')[0]) : Note.Photos.Count > 0 ? (Note.Photos.Count == 1 ? "Photo" : $"{Note.Photos.Count} photos") : Note.IsChecklist ? "New checklist" : "New note";
+        var url = ShowPages && Note is { IsChecklist: false, IsTrashed: false, ShowLinkPreviews: true } && !store.IsLocked(Note) ? Link() : null;
+        // An address on a line of its own says nothing its preview doesn't.
+        if (url != null) body = string.Join('\n', body.ReplaceLineEndings("\n").Split('\n').Where(l => l.Trim() is var t && t != url && "https://" + t != url));
+        Title = Note.Title.Trim().Length > 0 ? Line(Note.Title) : body.Trim().Length > 0 ? Line(body.TrimStart().Split('\n')[0]) : url != null ? Host(url) : Note.Photos.Count > 0 ? (Note.Photos.Count == 1 ? "Photo" : $"{Note.Photos.Count} photos") : Note.IsChecklist ? "New checklist" : "New note";
         var lines = body.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0);
         Preview = Note.IsChecklist ? "" : string.Join('\n', Note.Title.Trim().Length > 0 ? lines : lines.Skip(1));
         When = Note.IsTrashed && Note.TrashedAt is { } at ? "Deleted " + Times.Relative(at) : Times.Relative(Note.UpdatedAt);
@@ -159,7 +224,9 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
         var labels = Note.LabelIds.Select(store.LabelById).OfType<Label>().Select(l => LabelChip.Of(l, dark)).ToList();
         if (!labels.SequenceEqual(_labels) || _most != Look.Labels) { (_labels, _most) = (labels, Look.Labels); Labels = labels.Count > _most ? [labels[0], LabelChip.More(labels.Count - 1, dark)] : [.. labels]; }
-        HasText = Note.Photos.Count > 0 && Note.Title.Trim().Length == 0 && body.Trim().Length == 0 && written.Count == 0 && labels.Count == 0 && !Note.IsTrashed && Note.ReminderAt == null ? Visibility.Collapsed : Visibility.Visible;
+        (_darkPage, var none) = (dark, url == null);
+        ShowPage(url, dark);
+        HasText = none && Note.Photos.Count > 0 && Note.Title.Trim().Length == 0 && body.Trim().Length == 0 && written.Count == 0 && labels.Count == 0 && !Note.IsTrashed && Note.ReminderAt == null ? Visibility.Collapsed : Visibility.Visible;
         HasPreview = Preview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Reminder = Note is { IsTrashed: false, ReminderAt: { } when } ? Times.Reminder(when) : "";
         var late = Note.ReminderAt < NoteStore.Now;

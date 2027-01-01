@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Border Background="{ThemeResource SheetBrush}" CornerRadius="{ThemeResource OverlayCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}">
         <ScrollViewer x:Name="Scroll">
+            <Grid><!-- Without this, the page moves sideways when something in it gets wider. -->
             <StackPanel MaxWidth="760" Padding="40,36,40,40">
                 <TextBlock Text="Settings" Style="{StaticResource BigTitleText}" FontSize="36" AutomationProperties.HeadingLevel="Level1" />
 
@@ -38,6 +39,7 @@
 
                 <TextBlock x:Name="About" Style="{StaticResource QuietText}" Margin="0,28,0,0" />
             </StackPanel>
+            </Grid>
         </ScrollViewer>
     </Border>
 </UserControl>

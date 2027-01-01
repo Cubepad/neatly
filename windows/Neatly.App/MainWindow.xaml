@@ -124,6 +124,20 @@
                                 </Grid>
                             </StackPanel>
                             <StackPanel Grid.Row="2" Spacing="8">
+                                <!-- The page it links to. It's as tall before the page has been read as after, so the cards below stay put. -->
+                                <Grid Height="52" Padding="6" ColumnSpacing="10" Background="{ThemeResource ChipBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Visibility="{x:Bind HasPage, Mode=OneWay}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="40" Height="40" CornerRadius="{ThemeResource ControlCornerRadius}" Background="{x:Bind PageFill, Mode=OneWay}">
+                                        <TextBlock Text="{x:Bind PageLetter, Mode=OneWay}" Style="{StaticResource TitleText}" FontSize="17" Foreground="{ThemeResource OnMintBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind PageTitle, Mode=OneWay}" Style="{StaticResource BodyText}" FontSize="13" LineHeight="18" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{x:Bind PageAbout, Mode=OneWay}" Style="{StaticResource SmallText}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Grid>
                                 <Border Background="{ThemeResource SoftBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="8,3,10,4" HorizontalAlignment="Left" Visibility="{x:Bind HasReminder, Mode=OneWay}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="{x:Bind ReminderIcon, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource OnSoftBrush}" />
@@ -474,6 +488,9 @@
                                 <AppBarButton.Icon><FontIcon Glyph="&#xE89F;" /></AppBarButton.Icon>
                             </AppBarButton>
                             <CommandBar.SecondaryCommands>
+                                <AppBarButton x:Name="TurnButton" Label="Turn into a checklist" Click="OnTurn">
+                                    <AppBarButton.Icon><FontIcon x:Name="TurnIcon" Glyph="&#xE9D5;" /></AppBarButton.Icon>
+                                </AppBarButton>
                                 <AppBarButton x:Name="SortItemsButton" Label="Sort A to Z" Click="OnSortItems">
                                     <AppBarButton.Icon><FontIcon Glyph="&#xE8CB;" /></AppBarButton.Icon>
                                 </AppBarButton>

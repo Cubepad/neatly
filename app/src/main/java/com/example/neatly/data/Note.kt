@@ -110,7 +110,10 @@ fun List<ChecklistItem>.asText(): String {
     }
 }
 
-/** A note's text as a list, one item per line. */
+/** A note as a list: its text without the marks for bold, headings and so on, which items don't have. */
+fun itemsFromNote(content: String): List<ChecklistItem> = itemsFromText(RichText.strip(content).replace(Regex("(?m)^▍ "), ""))
+
+/** Plain text as a list, one item per line. */
 fun itemsFromText(text: String): List<ChecklistItem> {
     val items = mutableListOf<ChecklistItem>()
     for (line in text.lines()) {
