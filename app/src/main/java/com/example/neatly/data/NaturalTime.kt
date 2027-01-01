@@ -104,7 +104,7 @@ object NaturalTime {
             val month = months.indexOf(monthName.take(3))
             if (month < 0 || dayNum !in 1..31) return@let
             mark(m.range); dayChosen = true
-            val target = (cal.clone() as Calendar).apply { set(Calendar.MONTH, month); set(Calendar.DAY_OF_MONTH, dayNum.coerceAtMost(getActualMaximum(Calendar.DAY_OF_MONTH))) }
+            val target = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1); set(Calendar.MONTH, month); set(Calendar.DAY_OF_MONTH, dayNum.coerceAtMost(getActualMaximum(Calendar.DAY_OF_MONTH))) }
             if (target.get(Calendar.DAY_OF_YEAR) < cal.get(Calendar.DAY_OF_YEAR) && target.get(Calendar.YEAR) == cal.get(Calendar.YEAR)) target.add(Calendar.YEAR, 1)
             cal.timeInMillis = target.timeInMillis
         }
@@ -134,7 +134,7 @@ object NaturalTime {
             if (hour != null) mark(m.range)
         }
         if (hour == null) partOfDay.find(text)?.let { m ->
-            mark(m.range)
+            mark(m.range); minute = 0
             hour = when (m.groupValues[2]) { "morning" -> 9; "afternoon" -> 14; "evening" -> 18; else -> 20 }
         }
 
