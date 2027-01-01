@@ -86,7 +86,7 @@ fun SketchPad(onSave: (android.graphics.Bitmap) -> Unit, onDismiss: () -> Unit) 
     var confirmDiscard by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val paper = SketchPaper
+    val paper = Color(0xFFFFFCF7)
     val strokeWidth = with(density) { Widths[widthIndex].dp.toPx() }
 
     fun close() { if (strokes.isEmpty()) onDismiss() else confirmDiscard = true }
@@ -245,6 +245,3 @@ fun SketchPad(onSave: (android.graphics.Bitmap) -> Unit, onDismiss: () -> Unit) 
         )
     }
 }
-
-/** What sketches are drawn on, in dark as well. */
-internal val SketchPaper = Color(0xFFFFFCF7)

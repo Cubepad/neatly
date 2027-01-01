@@ -25,7 +25,7 @@ internal sealed partial class SketchPad : UserControl
 {
     private sealed record Stroke(List<Point> Points, Color Ink, double Width, Path Line);
 
-    internal static readonly Color Paper = Color.FromArgb(255, 0xFF, 0xFC, 0xF7);
+    private static readonly Color Paper = Color.FromArgb(255, 0xFF, 0xFC, 0xF7);
     private static readonly (string Name, Color Ink)[] Inks =
     [
         ("Black", Color.FromArgb(255, 0x1C, 0x1B, 0x1F)), ("Purple", Color.FromArgb(255, 0x67, 0x50, 0xA4)), ("Blue", Color.FromArgb(255, 0x1E, 0x66, 0xD0)), ("Green", Color.FromArgb(255, 0x1B, 0x8A, 0x5A)),

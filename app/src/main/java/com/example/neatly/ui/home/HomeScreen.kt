@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -612,16 +613,13 @@ private fun HeroHeader(name: String, total: Int, glance: Glance, onReminders: ()
                 onClick = onReminders,
             ),
         )
-        // One connected group, like the rest of the app's grouped surfaces. Narrow windows stack it.
+        // One connected group, like the rest of the app's grouped surfaces. It's kept low so your notes start higher up.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth < 360.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    tiles.forEachIndexed { i, t -> GlanceTile(t, i, tiles.size, vertical = true, Modifier.fillMaxWidth()) }
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    tiles.forEachIndexed { i, t -> GlanceTile(t, i, tiles.size, vertical = false, Modifier.weight(1f).fillMaxHeight()) }
-                }
+            val icons = maxWidth >= 340.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                // A time like "10:30 PM" needs more room than a number.
+                val widths = if (next != null) listOf(0.9f, 1f, 1.3f) else listOf(1f, 1f, 1f)
+                tiles.forEachIndexed { i, t -> GlanceTile(t, i, tiles.size, icons, Modifier.weight(widths[i]).fillMaxHeight()) }
             }
         }
     }
@@ -639,19 +637,19 @@ private data class GlanceData(
 )
 
 @Composable
-private fun GlanceTile(t: GlanceData, index: Int, count: Int, vertical: Boolean, modifier: Modifier) {
+private fun GlanceTile(t: GlanceData, index: Int, count: Int, icon: Boolean, modifier: Modifier) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
-    val big = 28.dp
+    val big = 24.dp
     val small = 8.dp
     fun corner(outer: Boolean) = if (pressed) big else if (outer) big else small
     // Outer corners of the group are round, inner ones tight; pressing morphs a tile fully round.
     val first = index == 0
     val last = index == count - 1
     val ts by animateDpAsState(corner(first), spring(dampingRatio = 0.6f), label = "ts")
-    val te by animateDpAsState(corner(if (vertical) first else last), spring(dampingRatio = 0.6f), label = "te")
-    val bs by animateDpAsState(corner(if (vertical) last else first), spring(dampingRatio = 0.6f), label = "bs")
+    val te by animateDpAsState(corner(last), spring(dampingRatio = 0.6f), label = "te")
+    val bs by animateDpAsState(corner(first), spring(dampingRatio = 0.6f), label = "bs")
     val be by animateDpAsState(corner(last), spring(dampingRatio = 0.6f), label = "be")
     val shape = RoundedCornerShape(topStart = ts, topEnd = te, bottomStart = bs, bottomEnd = be)
     val rotation = rememberSettlingRotation()
@@ -668,17 +666,17 @@ private fun GlanceTile(t: GlanceData, index: Int, count: Int, vertical: Boolean,
                 val space = v.indexOf(' ')
                 if (space < 0 || v.none { it.isDigit() }) append(v) else {
                     append(v.substring(0, space))
-                    pushStyle(androidx.compose.ui.text.SpanStyle(fontSize = MaterialTheme.typography.labelLarge.fontSize))
+                    pushStyle(androidx.compose.ui.text.SpanStyle(fontSize = MaterialTheme.typography.labelMedium.fontSize))
                     append(" " + v.substring(space + 1))
                     pop()
                 }
             }
-            Text(styled, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+            Text(styled, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
         }
     }
     val badge: @Composable () -> Unit = {
         Box(contentAlignment = Alignment.Center) {
-            Box(Modifier.size(38.dp).graphicsLayer { rotationZ = rotation() }.clip(badgeShape).background(t.badge))
+            Box(Modifier.size(34.dp).graphicsLayer { rotationZ = rotation() }.clip(badgeShape).background(t.badge))
             Icon(t.icon, null, tint = t.onBadge, modifier = Modifier.size(18.dp))
         }
     }
@@ -694,23 +692,17 @@ private fun GlanceTile(t: GlanceData, index: Int, count: Int, vertical: Boolean,
                 } else Modifier
             ),
     ) {
-        if (vertical) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (icon) {
                 badge()
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(t.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(t.sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                value()
+                Spacer(Modifier.width(8.dp))
             }
-        } else {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
-                badge()
-                Spacer(Modifier.height(10.dp))
+            Column(Modifier.weight(1f)) {
                 value()
-                Text(t.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(t.sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    t.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { contentDescription = "${t.label}. ${t.sub}" },
+                )
             }
         }
     }

@@ -431,13 +431,6 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- The first photo, right across the top, with the others small in its corner. -->
-                    <Grid x:Name="Cover" Background="{ThemeResource ChipBrush}" AllowDrop="True" DragOver="OnPhotoDrag" Drop="OnPhotoDrop" Visibility="Collapsed">
-                        <ScrollViewer x:Name="PhotoScroll" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,0" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-                            <StackPanel x:Name="PhotoStrip" Orientation="Horizontal" Spacing="6" Padding="0,0,0,12" />
-                        </ScrollViewer>
-                    </Grid>
-
                     <Grid x:Name="NoteBar" SizeChanged="OnNoteBarSize" Grid.Row="1" Padding="40,10,14,0" ColumnSpacing="8" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -589,6 +582,9 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
+                        <ScrollViewer x:Name="PhotoScroll" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                            <StackPanel x:Name="PhotoStrip" Orientation="Horizontal" Spacing="8" Padding="0,0,0,12" />
+                        </ScrollViewer>
                         <TextBox x:Name="TitleBox" Grid.Row="1" PlaceholderText="Title" FontFamily="{StaticResource TitleFont}" FontStretch="SemiCondensed" FontSize="36" FontWeight="Bold" CharacterSpacing="-10" Padding="0,2" MaxHeight="180"
                                  Style="{StaticResource PlainTextBox}" TextChanged="OnTitleChanged" PreviewKeyDown="OnTitleKey" AutomationProperties.Name="Title" />
                         <StackPanel x:Name="NoteMarks" Grid.Row="2" Orientation="Horizontal" Spacing="6" Margin="0,2,0,10" Visibility="Collapsed">

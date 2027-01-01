@@ -18,10 +18,10 @@ using Windows.System;
 
 namespace NeatlyApp;
 
-/// <summary>The open note's photos: the first across the top, the others small in its corner, as on Android. Click one to see it full size.</summary>
+/// <summary>The open note's photos: above the text, as on Android. Click one to see it full size.</summary>
 public sealed partial class MainWindow
 {
-    private const int ThumbWidth = 72, ThumbHeight = 54;
+    private const int PhotoHeight = 208;
     private static readonly string[] PhotoTypes = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".gif", ".bmp"];
     private (Note? Note, string Names) _photosShown;
 
@@ -32,24 +32,15 @@ public sealed partial class MainWindow
         if (now == _photosShown && !afresh) return;
         if (_photosShown.Note != _note) CloseViewer();
         _photosShown = now;
-        foreach (var b in _photoButtons) { Cover.Children.Remove(b); PhotoStrip.Children.Remove(b); }
-        _photoButtons.Clear();
-        Cover.Visibility = names.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        PhotoScroll.Visibility = names.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        FitCover();
+        PhotoStrip.Children.Clear();
+        PhotoScroll.Visibility = names.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_note is not { } note) return;
         for (var i = 0; i < names.Count; i++)
         {
             var (name, index) = (names[i], i);
-            var small = i == 0 ? new CornerRadius(0) : (CornerRadius)Application.Current.Resources["ControlCornerRadius"];
-            var image = new Border { CornerRadius = small };
-            var b = new Button
-            {
-                Content = image, CornerRadius = small, Padding = new(0), BorderThickness = new(0), Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
-                HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch,
-            };
-            if (i == 0) b.FocusVisualMargin = new(3); // There's no room for it outside.
-            else (b.Width, b.Height, b.BorderThickness, b.BorderBrush, b.Background) = (ThumbWidth, ThumbHeight, new(2), new SolidColorBrush(Microsoft.UI.Colors.White), Themed("ChipBrush"));
+            var image = new Image { Height = PhotoHeight, MaxWidth = 480, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
+            var small = (CornerRadius)Application.Current.Resources["OverlayCornerRadius"];
+            var b = new Button { Content = new Border { CornerRadius = small, Child = image }, CornerRadius = small, Padding = new(0), Height = PhotoHeight + 2, MinWidth = 72, Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
             AutomationProperties.SetName(b, $"Photo {i + 1} of {names.Count}");
             b.Click += (_, _) => ShowPhoto(note, index);
             var menu = new MenuFlyout();
@@ -64,34 +55,16 @@ public sealed partial class MainWindow
             if (!note.IsTrashed && i > 0) Add("Make cover photo", "\uE734", () => MakeCover(note, name));
             if (!note.IsTrashed) { menu.Items.Add(new MenuFlyoutSeparator()); Add("Remove", "\uE74D", () => RemovePhoto(note, name)); }
             b.ContextFlyout = menu;
-            _photoButtons.Add(b);
-            if (i == 0) Cover.Children.Insert(0, b); else PhotoStrip.Children.Add(b);
-            _ = Fill(image, b, name, cover: i == 0);
+            PhotoStrip.Children.Add(b);
+            _ = Fill(image, b, name);
         }
     }
 
-    /// <summary>The open note's photos in order, the cover first.</summary>
-    private readonly List<Button> _photoButtons = [];
-
-    /// <summary>The cover takes its share of the page's height, so there's always room to write under it.</summary>
-    private void FitCover()
+    private async Task Fill(Image image, Button button, string name)
     {
-        Cover.Height = Math.Round(Math.Clamp(Paper.ActualHeight * 0.32, 96, 300));
-        PhotoScroll.MaxWidth = Math.Max(ThumbWidth, Paper.ActualWidth * 0.6);
-    }
-
-    private async Task Fill(Border image, Button button, string name, bool cover)
-    {
-        if (await Decode(name, cover ? 0 : (int)(ThumbHeight * 1.5 * (Root.XamlRoot?.RasterizationScale ?? 1))) is { } bitmap)
-        {
-            // A drawing is shown whole on its paper: with its edges cut off it might not make sense.
-            var drawing = name.StartsWith("sk-", StringComparison.Ordinal);
-            if (drawing) button.Background = new SolidColorBrush(SketchPad.Paper);
-            image.Background = new ImageBrush { ImageSource = bitmap, Stretch = drawing && cover ? Stretch.Uniform : Stretch.UniformToFill };
-            Motion.Fade(image);
-            return;
-        }
-        button.Content = cover ? NoPhoto() : new FontIcon { Glyph = "\uE8B9", FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center };
+        if (await Decode(name, (int)(PhotoHeight * (Root.XamlRoot?.RasterizationScale ?? 1))) is { } bitmap) { image.Source = bitmap; Motion.Fade(image); return; }
+        button.Content = NoPhoto();
+        button.Style = (Style)Application.Current.Resources["DefaultButtonStyle"];
         button.IsEnabled = !_sync.On;
         AutomationProperties.SetName(button, MissingText);
     }
@@ -99,7 +72,7 @@ public sealed partial class MainWindow
     private string MissingText => _sync.On ? "This photo hasn't arrived yet" : "This photo is missing";
     private StackPanel NoPhoto() => new()
     {
-        Spacing = 8, Padding = new(16), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+        Spacing = 8, Padding = new(16), VerticalAlignment = VerticalAlignment.Center,
         Children = { new FontIcon { Glyph = "\uE8B9", FontSize = 24 }, new TextBlock { Text = MissingText, TextWrapping = TextWrapping.Wrap, MaxWidth = 150, HorizontalTextAlignment = TextAlignment.Center } },
     };
 
@@ -184,7 +157,7 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private UIElement? ThumbOf(int index) => _photoButtons.ElementAtOrDefault(index) is { Content: Border { Background: ImageBrush } image } ? image : null;
+    private UIElement? ThumbOf(int index) => PhotoStrip.Children.ElementAtOrDefault(index) is Button { Content: Border { Child: Image { Source: not null } image } } ? image : null;
 
     private void OnCloseViewer(object sender, RoutedEventArgs e) => CloseViewer();
     private void OnViewerKey(object sender, KeyRoutedEventArgs e) => e.Handled = ViewerKey(e.Key);
@@ -208,7 +181,7 @@ public sealed partial class MainWindow
     {
         if (Viewed is not { } flip) return;
         var at = flip.SelectedIndex;
-        if (at > 0 && _photoButtons.ElementAtOrDefault(at) is { } b)
+        if (PhotoStrip.Children.ElementAtOrDefault(at) is Button b)
         {
             b.StartBringIntoView(new() { AnimationDesired = false }); // It may not be the one you opened.
             PhotoScroll.UpdateLayout();
@@ -218,7 +191,7 @@ public sealed partial class MainWindow
         Viewer.Visibility = Visibility.Collapsed;
         Viewer.Children.Remove(flip);
         lift?.TryStart(thumb!);
-        _photoButtons.ElementAtOrDefault(at)?.Focus(FocusState.Programmatic);
+        (PhotoStrip.Children.ElementAtOrDefault(at) as Button)?.Focus(FocusState.Programmatic);
     }
 
     // ---- Adding, removing and saving -------------------------------------------------------------
@@ -280,6 +253,7 @@ public sealed partial class MainWindow
         Say("Photo removed", () => { if (Store.Has(note) && Act(note, () => Store.PutBackPhoto(note, name, index))) BuildPhotos(); });
     }
 
+    /// <summary>Puts a photo first, which is the one on the note's card.</summary>
     internal void MakeCover(Note note, string name)
     {
         var before = note.Photos.ToList();

@@ -42,7 +42,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -459,37 +458,20 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
                 }
             }
     ) {
-        // The cover photo goes right up behind the bar, which turns solid once you've scrolled past the photo.
-        val scroll = rememberScrollState()
-        val covered = loaded && note.images.isNotEmpty() && !note.isSealedShut
-        var coverHeight by remember { mutableIntStateOf(0) }
-        var barHeight by remember { mutableIntStateOf(0) }
-        val overPhoto by remember(covered) { derivedStateOf { covered && !finding && scroll.value < coverHeight - barHeight } }
-        val solid by animateFloatAsState(if (covered && !overPhoto) 1f else 0f, tween(180), label = "bar")
-        val shade by animateFloatAsState(if (overPhoto) 1f else 0f, tween(180), label = "shade")
-        val onPhoto = if (covered) Modifier.clip(RoundedCornerShape(50)).drawBehind { drawRect(container.copy(alpha = 0.92f * shade)) } else Modifier
         Scaffold(
             modifier = Modifier.graphicsLayer { alpha = writing?.value ?: 1f },
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface,
             topBar = {
-                Column(
-                    barsAlpha
-                        .onSizeChanged { barHeight = it.height }
-                        .drawBehind {
-                            // So the time and battery can be read on any photo.
-                            if (shade > 0f) drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(container.copy(alpha = 0.7f * shade), container.copy(alpha = 0f))))
-                            if (solid > 0f) drawRect(container.copy(alpha = solid))
-                        }
-                ) {
+                Column(barsAlpha) {
                 TopAppBar(
                     navigationIcon = {
                         FilledTonalIconButton(onClick = { haptics.click(); close() }, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
                         }
                     },
-                    title = { Box(if (covered) Modifier.padding(start = 8.dp).then(onPhoto).padding(end = 14.dp, top = 11.dp, bottom = 11.dp) else Modifier) { SaveIndicator(saved, showLabel = windowWidth >= 420) } },
-                    actions = { Row(onPhoto, verticalAlignment = Alignment.CenterVertically) {
+                    title = { SaveIndicator(saved, showLabel = windowWidth >= 420) },
+                    actions = {
                         // Tablets: open the note across the whole screen, or put it back beside the list.
                         if (inPane || (app.twoPane && app.editorExpanded)) {
                             IconButton(onClick = { haptics.click(); app.editorExpanded = inPane }) {
@@ -607,7 +589,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
                                 }
                             },
                         )
-                    } },
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 )
                 AnimatedVisibility(finding && !note.isChecklist, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -666,10 +648,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
                     onLabelsClick = { sheet = EditorSheet.Labels },
                     onReminderClick = { sheet = EditorSheet.Reminder },
                     onImageClick = { viewerIndex = it },
-                    scroll = scroll,
-                    barHeight = padding.calculateTopPadding(),
-                    onCoverHeight = { coverHeight = it },
-                    modifier = Modifier.padding(bottom = padding.calculateBottomPadding()),
+                    modifier = Modifier.padding(padding),
                 )
             }
         }
@@ -905,9 +884,6 @@ private fun EditorBody(
     onLabelsClick: () -> Unit,
     onReminderClick: () -> Unit,
     onImageClick: (Int) -> Unit,
-    scroll: androidx.compose.foundation.ScrollState,
-    barHeight: androidx.compose.ui.unit.Dp,
-    onCoverHeight: (Int) -> Unit,
     modifier: Modifier,
     reading: Boolean = false,
     textScale: Float = 1f,
@@ -918,8 +894,7 @@ private fun EditorBody(
     onOpenLink: (String) -> Unit = {},
     onOpenNote: (Long) -> Unit = {},
 ) {
-    // Without a photo, the text starts under the bar and never goes behind it.
-    val top by animateDpAsState(if (note.images.isEmpty()) barHeight else 0.dp, label = "top")
+    val scroll = rememberScrollState()
     val bodyStyle = MaterialTheme.typography.bodyLarge.let { it.copy(fontSize = it.fontSize * textScale, lineHeight = it.lineHeight * textScale) }
     val bodyFocus = remember { FocusRequester() }
     val onSurface = MaterialTheme.colorScheme.onSurface
@@ -935,7 +910,7 @@ private fun EditorBody(
     var fieldLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     var fieldTop by remember { mutableFloatStateOf(0f) }
     var contentCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
-    val viewport = with(androidx.compose.ui.platform.LocalDensity.current) { (160.dp + if (note.images.isEmpty()) 0.dp else barHeight).toPx() }
+    val viewport = with(androidx.compose.ui.platform.LocalDensity.current) { 160.dp.toPx() }
     LaunchedEffect(currentFound, found) {
         val r = found.getOrNull(currentFound) ?: return@LaunchedEffect
         val layout = fieldLayout ?: return@LaunchedEffect
@@ -951,12 +926,12 @@ private fun EditorBody(
         }
     }
 
-    Column(Modifier.fillMaxSize().then(modifier).padding(top = top).verticalScroll(scroll).onGloballyPositioned { contentCoords = it }.padding(bottom = 140.dp).imePadding()) {
-        AnimatedVisibility(note.images.isNotEmpty(), Modifier.onSizeChanged { onCoverHeight(it.height) }, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+    Column(Modifier.fillMaxSize().then(modifier).verticalScroll(scroll).onGloballyPositioned { contentCoords = it }.padding(bottom = 140.dp).imePadding()) {
+        AnimatedVisibility(note.images.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             val context = LocalContext.current
             var arranging by remember { mutableStateOf(false) }
-            PhotoCover(note.images, barHeight) { action, i ->
-                val name = note.images.getOrNull(i) ?: return@PhotoCover
+            PhotoStrip(note.images) { action, i ->
+                val name = note.images.getOrNull(i) ?: return@PhotoStrip
                 when (action) {
                     PhotoAction.View -> onImageClick(i)
                     PhotoAction.Cover -> vm.makeCover(name)
@@ -979,7 +954,7 @@ private fun EditorBody(
 
         val screenW = LocalPaneWidth.current
         val sidePad = if (screenW > 808.dp) (screenW - 760.dp) / 2 else if (screenW < 360.dp) 16.dp else 24.dp
-        Column(Modifier.padding(start = sidePad, end = sidePad, top = if (note.images.isEmpty()) 0.dp else 12.dp)) {
+        Column(Modifier.padding(horizontal = sidePad)) {
             if (reading) {
                 if (note.title.isNotBlank()) Text(note.title, style = MaterialTheme.typography.headlineLarge.copy(color = onSurface), modifier = Modifier.padding(top = 8.dp))
             } else PlaceholderField(

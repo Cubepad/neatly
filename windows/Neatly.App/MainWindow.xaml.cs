@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
     internal NoteStore? Notes => _store;
     internal SyncRunner Syncing => _sync;
     internal SyncPage SyncView => Sync;
+    internal StackPanel Photos => PhotoStrip;
     internal IReadOnlyList<object> Cards => _all;
     internal StackPanel Coming => ComingUpCards;
     internal string ReminderText => ReminderChip.Visibility == Visibility.Visible ? ReminderChipText.Text : "";
