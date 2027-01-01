@@ -1247,6 +1247,7 @@ private fun ChecklistRow(
     }
     val textAlpha by animateFloatAsState(if (item.checked) 0.5f else 1f, label = "alpha")
     val checkScale by animateFloatAsState(if (item.checked) 1f else 0.9f, spring(dampingRatio = Spring.DampingRatioHighBouncy), label = "cs")
+    // The spring overshoots, so this dips below zero on the way back. Padding mustn't.
     val indentPad by animateDpAsState(if (item.indent > 0) 30.dp else 0.dp, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), label = "indent")
 
     if (picking) {
@@ -1301,7 +1302,7 @@ private fun ChecklistRow(
             }
         },
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = indentPad, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = indentPad.coerceAtLeast(0.dp), top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(28.dp).height(48.dp).then(dragHandle ?: Modifier), contentAlignment = Alignment.Center) {
                 if (dragHandle != null) {
                     Icon(
