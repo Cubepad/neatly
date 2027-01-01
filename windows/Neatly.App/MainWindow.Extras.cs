@@ -47,7 +47,8 @@ public sealed partial class MainWindow
         PreviewsSwitch.Content = n.ShowLinkPreviews ? "Hide previews" : "Show previews";
         PreviewRow.Children.Clear();
         if (links.Count == 0 || !n.ShowLinkPreviews) return;
-        foreach (var url in links) PreviewRow.Children.Add(PreviewCard(url, null, alone: links.Count == 1));
+        foreach (var url in links) PreviewRow.Children.Add(PreviewCard(url, _seenPages.GetValueOrDefault(url), alone: links.Count == 1));
+        FitPreviews();
         _reading = new();
         _ = Read(links, opened ? 0 : 1200, _reading.Token); // A link that's still being typed isn't a page yet.
     }
@@ -59,16 +60,39 @@ public sealed partial class MainWindow
             await Task.Delay(wait, stop);
             await Task.WhenAll(links.Select(async (url, i) =>
             {
-                var found = await Pages.Find(url, stop);
-                if (!stop.IsCancellationRequested && i < PreviewRow.Children.Count) PreviewRow.Children[i] = PreviewCard(url, found, alone: links.Count == 1);
+                var had = _seenPages.GetValueOrDefault(url);
+                var found = await PageAt(Pages, url, stop);
+                if (found == had) return; // It's already there.
+                if (!stop.IsCancellationRequested && i < PreviewRow.Children.Count) { PreviewRow.Children[i] = PreviewCard(url, found, alone: links.Count == 1); FitPreviews(); }
             }));
         }
         catch (OperationCanceledException) { /* The links have changed, or another note is open. */ }
     }
 
+    /// <summary>Pages that have been shown since Neatly opened, with their pictures ready, so they don't appear bit by bit each time.</summary>
+    private readonly Dictionary<string, SeenPage> _seenPages = [];
+
+    private async Task<SeenPage> PageAt(LinkPreviews pages, string url, CancellationToken stop = default)
+    {
+        var found = await pages.Find(url, stop);
+        if (_seenPages.TryGetValue(url, out var seen) && (seen.Page with { Picture = null }) == (found with { Picture = null, ImageUrl = null }) && seen.Size == (found.Picture?.Length ?? 0)) return seen;
+        ImageBrush? picture = null;
+        if (found.Picture is { } bytes)
+            try
+            {
+                var bitmap = new BitmapImage();
+                await bitmap.SetSourceAsync(new MemoryStream(bytes).AsRandomAccessStream());
+                picture = new() { ImageSource = bitmap, Stretch = Stretch.UniformToFill };
+            }
+            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException) { /* A letter stands in for it. */ }
+        stop.ThrowIfCancellationRequested();
+        if (_seenPages.Count > 300) _seenPages.Clear();
+        return _seenPages[url] = new(found with { Picture = null, ImageUrl = null }, picture, found.Picture?.Length ?? 0);
+    }
+
     private readonly SemaphoreSlim _pageTurns = new(4);
     /// <summary>The page a card links to, or nothing if the card stops wanting it. A few at a time, so a long list doesn't open them all at once.</summary>
-    private async Task<LinkPreview?> PageFor(Note note, string url, Func<bool> wanted)
+    private async Task<SeenPage?> PageFor(Note note, string url, Func<bool> wanted)
     {
         try
         {
@@ -76,18 +100,26 @@ public sealed partial class MainWindow
             var writing = note == _note || _smalls.Exists(s => s.Note == note); // The address may not be finished.
             if (writing && !await Task.Run(() => pages.Knows(url))) await Task.Delay(1300);
             await _pageTurns.WaitAsync();
-            try { return wanted() && _store != null && _settings.LinkPreviews ? await pages.Find(url) : null; }
+            try { return wanted() && _store != null && _settings.LinkPreviews ? await PageAt(pages, url) : null; }
             finally { _pageTurns.Release(); }
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) { return null; }
     }
 
-    private Button PreviewCard(string url, LinkPreview? page, bool alone)
+    /// <summary>A card is never wider than the page. With several, a little of the next one shows, so you can tell it's there.</summary>
+    private void FitPreviews()
     {
+        if (PreviewScroll.ActualWidth is var room and > 0)
+            foreach (var b in PreviewRow.Children.OfType<Button>()) b.Width = PreviewRow.Children.Count == 1 ? Math.Min(400, room) : Math.Min(300, room - 40);
+    }
+
+    private Button PreviewCard(string url, SeenPage? seen, bool alone)
+    {
+        var page = seen?.Page;
         static Style Look(string key) => (Style)Application.Current.Resources[key];
         var host = Uri.TryCreate(url, UriKind.Absolute, out var at) ? LinkPreviews.Host(at) : url;
         var picture = new Border { Width = 56, Height = 56, CornerRadius = (CornerRadius)Application.Current.Resources["ControlCornerRadius"], Background = Themed("MintBrush"), Child = new TextBlock { Text = host[..1].ToUpperInvariant(), Style = Look("TitleText"), FontSize = 22, Foreground = Themed("OnMintBrush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
-        if (page?.Picture is { } bytes) _ = Fill(bytes);
+        if (seen?.Picture is { } drawn) (picture.Child, picture.Background) = (null, drawn);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = {
             new TextBlock { Text = page?.Site is { Length: > 0 } s ? s : host, Style = Look("SmallText"), Foreground = Themed("TealBrush"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis },
             new TextBlock { Text = page?.Title ?? url[(url.IndexOf("://", StringComparison.Ordinal) + 3)..].TrimEnd('/'), Style = Look("BodyText"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, LineHeight = 18, MaxLines = page?.Description == null ? 2 : 1, TextWrapping = page?.Description == null ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis } } };
@@ -105,22 +137,13 @@ public sealed partial class MainWindow
         copy.Click += (_, _) => { var p = new DataPackage(); p.SetText(url); Clipboard.SetContent(p); Say("Link copied"); };
         b.ContextFlyout = new MenuFlyout { Items = { copy } };
         return b;
-
-        async Task Fill(byte[] image)
-        {
-            try
-            {
-                var bitmap = new BitmapImage();
-                await bitmap.SetSourceAsync(new MemoryStream(image).AsRandomAccessStream());
-                (picture.Child, picture.Background) = (null, new ImageBrush { ImageSource = bitmap, Stretch = Stretch.UniformToFill });
-            }
-            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException) { /* The letter stays. */ }
-        }
     }
+
+    private void OnPreviewsSize(object sender, SizeChangedEventArgs e) => FitPreviews();
 
     private void OnPreviewsSwitch(object sender, RoutedEventArgs e) { if (_note is { } note) Act(note, () => Store.SetLinkPreviews(note, !note.ShowLinkPreviews)); }
 
-    internal void PreviewsChanged() { if (!_settings.LinkPreviews) _ = Task.Run(Pages.Clear); _linksShown = default; if (_note != null) ShowState(); Refresh(); }
+    internal void PreviewsChanged() { if (!_settings.LinkPreviews) { _seenPages.Clear(); _ = Task.Run(Pages.Clear); } _linksShown = default; if (_note != null) ShowState(); Refresh(); }
 
     // ---- Sketches ----------------------------------------------------------------------------------
 
@@ -246,3 +269,6 @@ public sealed partial class MainWindow
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { Say("Couldn\u2019t open sharing. Save the picture instead."); }
     }
 }
+
+/// <summary>A page a note links to, ready to show.</summary>
+public sealed record SeenPage(LinkPreview Page, ImageBrush? Picture, int Size);

@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Neatly.Core;
@@ -36,7 +35,7 @@ public sealed partial class RowItem(string text, bool done, int indent, string d
 internal readonly record struct CardLook(int Lines, int Items, int TitleLines, int Labels);
 
 /// <summary>How a note looks in the list.</summary>
-public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> loadPhoto, Func<string, double?> photoRatio, Func<Note, string, Func<bool>, Task<LinkPreview?>> loadPage) : INotifyPropertyChanged
+public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> loadPhoto, Func<string, double?> photoRatio, Func<Note, string, Func<bool>, Task<SeenPage?>> loadPage) : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
     public Note Note { get; } = note;
@@ -136,7 +135,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     public Brush? PageFill { get; private set; }
     private string? _searched, _link, _pageUrl, _asking;
     private LinkPreview? _page;
-    private ImageSource? _pagePicture;
+    private Brush? _pagePicture;
 
     /// <summary>The first web address in its text. Looked for again only when the text has changed.</summary>
     private string? Link()
@@ -158,7 +157,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
         var site = _page?.Site is { Length: > 0 } s ? s : host;
         PageAbout = Title == host && _page?.Description is { } about ? about : site != PageTitle ? site : "Web page";
         PageLetter = _pagePicture == null ? host[..1].ToUpperInvariant() : "";
-        PageFill = _pagePicture == null ? Palette.Theme("MintBrush", dark) : new ImageBrush { ImageSource = _pagePicture, Stretch = Stretch.UniformToFill };
+        PageFill = _pagePicture == null ? Palette.Theme("MintBrush", dark) : _pagePicture;
         AskForPage();
     }
 
@@ -171,16 +170,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
         var found = await loadPage(Note, url, () => url == _pageUrl && !_far);
         if (_asking == url) _asking = null;
         if (found == null || url != _pageUrl) return;
-        _page = found with { Picture = null };
-        if (found.Picture is { } bytes)
-            try
-            {
-                var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
-                await bitmap.SetSourceAsync(new MemoryStream(bytes).AsRandomAccessStream());
-                if (url != _pageUrl) return;
-                _pagePicture = bitmap;
-            }
-            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException) { /* The letter stays. */ }
+        (_page, _pagePicture) = (found.Page, found.Picture);
         ShowPage(url, _darkPage);
         foreach (var p in (string[])[nameof(PageTitle), nameof(PageAbout), nameof(PageLetter), nameof(PageFill)]) PropertyChanged?.Invoke(this, new(p));
     }

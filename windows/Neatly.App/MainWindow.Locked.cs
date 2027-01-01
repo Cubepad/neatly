@@ -185,7 +185,7 @@ public sealed partial class MainWindow
         var done = 0;
         var links = notes.SelectMany(n => RichText.Links(n.Content)).ToList();
         foreach (var n in notes) { if (Try(() => { if (Store.Lock(n, _sync.On)) done++; })) _rows.Remove(n); else break; }
-        if (links.Count > 0) Pages.Forget(links);
+        if (links.Count > 0) { Pages.Forget(links); foreach (var l in links) _seenPages.Remove(l); }
         StopPicking();
         Refresh();
         if (open) OpenAt(at);

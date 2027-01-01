@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.neatly.data.NotesLayout
 import com.example.neatly.data.SortOrder
@@ -682,7 +683,9 @@ private fun ThemePicker(
                     p.label,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    // With large text a single word gets a little smaller instead of splitting in two.
+                    maxLines = if (' ' in p.label) 2 else 1,
+                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = MaterialTheme.typography.labelSmall.fontSize, stepSize = 0.5.sp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     lineHeight = MaterialTheme.typography.labelSmall.fontSize * 1.15f,
                 )

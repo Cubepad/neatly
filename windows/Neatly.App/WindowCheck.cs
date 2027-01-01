@@ -135,6 +135,7 @@ internal static class WindowCheck
                 var links = store.Create(); links.Content = "https://example.com/cabins and https://gone.example.net/x"; store.Save(links); window.Open(links);
                 await Until(() => window.PageOnCard(links).Contains("Lakeside")); Check("its card shows the page too", "https://example.com/cabins and https://gone.example.net/x||Lakeside cabins for two to six people|Cabin Club", window.PageOnCard(links));
                 await Until(() => window.PreviewTexts.Contains("Lakeside")); Check("a link shows its page", true, window.PreviewTexts.Contains("Lakeside cabins for two to six people"));
+                await Task.Delay(400); Check("with its picture", "160x106,letter", window.PreviewPictures);
                 Check("and one that can't be read shows its address", true, window.PreviewTexts.Contains("gone.example.net/x")); var asked = web.Asked;
                 window.GoHome(); window.Open(links); await Task.Delay(300); Check("a page isn't read twice", asked, web.Asked);
                 window.TogglePreviews(); await Settle(); Check("previews can be hidden for a note", (false, false, "Show previews"), (links.ShowLinkPreviews, window.PreviewsOpen, window.PreviewsAsk)); window.TogglePreviews();
@@ -753,7 +754,7 @@ internal static class WindowCheck
                 log.WriteLine($"     save it again {clock.ElapsedMilliseconds} ms");
                 window.RequestClose(); await Task.Delay(100);
                 clock.Restart(); window = Start(folders[^1]);
-                log.WriteLine($"     open the app with them {clock.ElapsedMilliseconds} ms"); await Task.Delay(300);
+                log.WriteLine($"     open the app with them {clock.ElapsedMilliseconds} ms"); await Task.Delay(300); for (var i = 0; i < 100 && !window.ListReady; i++) await Task.Delay(50);
                 Check("all of them are there", true, window.Notes!.Notes.Count > 5000);
 
                 // Only the cards near where you are exist, and there are more as you go.

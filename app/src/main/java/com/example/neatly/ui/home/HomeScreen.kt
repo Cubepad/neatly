@@ -71,6 +71,8 @@ import com.example.neatly.ui.theme.LocalDarkTheme
 import com.example.neatly.data.ImageStore
 import com.example.neatly.data.Label
 import com.example.neatly.data.Note
+import com.example.neatly.data.groups
+import com.example.neatly.ui.components.ChecklistLine
 import com.example.neatly.data.NotesLayout
 import com.example.neatly.data.RichText
 import com.example.neatly.ui.Glance
@@ -890,21 +892,22 @@ private fun PinnedCarousel(notes: List<Note>, onOpen: (Note) -> Unit, onLongPres
                     modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = 35f },
                 )
                 Spacer(Modifier.height(8.dp))
+                var titleLines by remember { mutableIntStateOf(1) }
                 Text(
                     note.title.ifBlank { if (note.isChecklist) "Checklist" else "Untitled" },
                     style = MaterialTheme.typography.headlineSmall,
                     color = if (image != null) Color.White else MaterialTheme.colorScheme.onSurface,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { titleLines = it.lineCount },
                 )
                 if (image == null) {
                     Spacer(Modifier.height(6.dp))
-                    val preview = remember(note, rich) {
-                        if (note.isChecklist) {
-                            val open = note.items.filter { !it.checked && it.text.isNotBlank() }
-                            AnnotatedString(if (open.isEmpty()) "All done ✓" else open.take(4).joinToString("\n") { "○  ${it.text}" })
-                        } else RichText.preview(note.content, 5, rich, null)
-                    }
-                    Text(preview, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                    val open = remember(note) { note.items.groups().filterNot { it.root.checked }.flatMap { it.all }.filter { !it.checked && it.text.isNotBlank() } }
+                    // As many as there's room for under the title.
+                    if (note.isChecklist && open.isNotEmpty()) Column { open.take(if (titleLines > 1) 3 else 4).forEach { ChecklistLine(it) } }
+                    else Text(
+                        remember(note, rich) { if (note.isChecklist) AnnotatedString("All done ✓") else RichText.preview(note.content, 5, rich, null) },
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

@@ -149,7 +149,7 @@ internal static class Pictures
             {
                 window.PreviewWeb = new PretendWeb(await Lake(600, 400));
                 var links = Text("Trip links", "Look at these before we book:\nhttps://example.com/cabins\nhttps://trains.example.org/timetable\nhttps://gone.example.net/page", "default", travel);
-                window.SaveNow(); window.Open(links); await Task.Delay(1500); await Both("previews");
+                window.SaveNow(); window.Open(links); root.RequestedTheme = ElementTheme.Light; await Task.Delay(1500); await Both("previews");
                 Size(860, 600); await Shot("previews-small"); Size(1240, 800);
                 window.Sketch(); await Both("sketch-empty"); var pad = window.Pad!; await Doodle(pad); await Both("sketch"); Size(860, 600); await Shot("sketch-small"); Size(1240, 800); await Task.Delay(400);
                 await pad.Finish(); await Task.Delay(1200); await Shot("sketched");

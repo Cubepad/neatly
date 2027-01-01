@@ -216,7 +216,10 @@ object RichText {
      * parsed, so a very long note costs no more than a short one.
      */
     fun preview(text: String, lines: Int, c: RichColors, headingFont: FontFamily?): AnnotatedString =
-        render(previewSource(text, lines), c, headingFont)
+        // Empty lines would only waste the little room there is, or leave an ellipsis on a line of its own.
+        render(previewSource(text, lines * 2).replace(emptyLines, "\n"), c, headingFont, smallHeadings = true)
+
+    private val emptyLines = Regex("\\n(?:[ \\t]*\\n)+")
 
     /** Slightly more text than fits in [lines] lines, so the card still ends with an ellipsis. */
     internal fun previewSource(text: String, lines: Int): String {
@@ -232,8 +235,8 @@ object RichText {
         return text.substring(start, end).trimEnd()
     }
 
-    /** For cards and anywhere read-only: markers removed, styles applied. */
-    fun render(text: String, c: RichColors, headingFont: FontFamily?): AnnotatedString {
+    /** For cards and anywhere read-only: markers removed, styles applied. On a card, headings in the text mustn't outshine the note's title. */
+    fun render(text: String, c: RichColors, headingFont: FontFamily?, smallHeadings: Boolean = false): AnnotatedString {
         val p = parse(text)
         val hidden = BooleanArray(text.length)
         p.hidden.forEach { r -> for (i in r) if (i in text.indices) hidden[i] = true }
@@ -249,7 +252,7 @@ object RichText {
             p.spans.forEach { s ->
                 val a = map[s.start]; val b = map[s.end.coerceAtMost(text.length)]
                 if (b > a) {
-                    addStyle(style(s.fmt, c, headingFont), a, b)
+                    addStyle(if (smallHeadings && (s.fmt == Fmt.Heading || s.fmt == Fmt.Subheading)) SpanStyle(fontWeight = FontWeight.Bold) else style(s.fmt, c, headingFont), a, b)
                     // Reading mode turns these into tappable links to the other note.
                     if (s.fmt == Fmt.NoteLink) addStringAnnotation(NOTE_LINK, text.substring(s.start, s.end), a, b)
                 }

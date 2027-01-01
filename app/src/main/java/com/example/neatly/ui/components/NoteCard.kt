@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.example.neatly.data.ImageStore
 import com.example.neatly.data.Label
+import com.example.neatly.data.ChecklistItem
 import com.example.neatly.data.Note
 import com.example.neatly.data.NotesRepository
 import com.example.neatly.data.ReminderRepeat
@@ -299,6 +300,42 @@ private fun PinBadge() {
     )
 }
 
+/** One item, as shown on a card. */
+@Composable
+fun ChecklistLine(item: ChecklistItem, query: String = "", highlightColor: Color = Color.Unspecified) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(start = if (item.indent > 0) 18.dp else 0.dp, top = 2.dp, bottom = 2.dp),
+    ) {
+        Icon(
+            if (item.checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+            contentDescription = if (item.checked) "Checked" else "Unchecked",
+            tint = if (item.checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            if (item.checked) buildAnnotatedString {
+                pushStyle(StrikeThrough); append(item.text); pop()
+            } else AnnotatedString(item.text).withHighlight(query, highlightColor),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (item.checked) 0.45f else 0.85f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false),
+        )
+        item.due?.takeIf { !item.checked }?.let { due ->
+            val overdue = daysUntil(due) < 0
+            Text(
+                dueLabel(due),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ChecklistPreview(
     note: Note,
@@ -316,37 +353,7 @@ private fun ChecklistPreview(
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         shown.forEach { item ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = if (item.indent > 0) 18.dp else 0.dp, top = 2.dp, bottom = 2.dp),
-            ) {
-                Icon(
-                    if (item.checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
-                    contentDescription = if (item.checked) "Checked" else "Unchecked",
-                    tint = if (item.checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    if (item.checked) buildAnnotatedString {
-                        pushStyle(StrikeThrough); append(item.text); pop()
-                    } else AnnotatedString(item.text).withHighlight(query, highlightColor),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (item.checked) 0.45f else 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false),
-                )
-                item.due?.takeIf { !item.checked }?.let { due ->
-                    val overdue = daysUntil(due) < 0
-                    Text(
-                        dueLabel(due),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-            }
+            ChecklistLine(item, query, highlightColor)
         }
         if (items.size > shown.size) {
             Text(

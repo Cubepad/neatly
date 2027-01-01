@@ -150,6 +150,7 @@ public sealed partial class MainWindow
     internal void Deal() => DealCards(this, new());
     internal IReadOnlyList<NoteRow> Rows => _shown;
     internal int Held => _cards.Count;
+    internal bool ListReady => _scroller != null;
     internal void ScrollList(double by) => _scroller!.ChangeView(null, _scroller.VerticalOffset + by, null, true);
     internal double Scrolled => _scroller!.VerticalOffset;
     internal Note? Next(Note from, Windows.System.VirtualKey key) => (NextTo((ListViewItem)CardFor(from), key)?.Content as NoteRow)?.Note;
@@ -185,6 +186,7 @@ public sealed partial class MainWindow
     internal string PreviewTexts => Previews.Visibility != Visibility.Visible ? "" : string.Join("\n", PreviewRow.Children.OfType<Button>().SelectMany(b => ((StackPanel)((Grid)b.Content).Children[1]).Children.OfType<TextBlock>()).Select(t => t.Text));
     internal bool PreviewsOpen => PreviewScroll.Visibility == Visibility.Visible;
     internal string? PreviewsAsk => PreviewsSwitch.Content as string;
+    internal string PreviewPictures => string.Join(",", PreviewRow.Children.OfType<Button>().Select(b => ((Border)((Grid)b.Content).Children[0]).Background is ImageBrush { ImageSource: Microsoft.UI.Xaml.Media.Imaging.BitmapImage p } ? $"{p.PixelWidth}x{p.PixelHeight}" : "letter"));
     internal void TogglePreviews() => OnPreviewsSwitch(this, new());
     internal void ClickMenu(string name)
     {
