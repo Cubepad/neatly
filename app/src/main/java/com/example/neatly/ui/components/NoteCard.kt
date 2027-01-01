@@ -191,7 +191,7 @@ fun NoteCard(
         // With nothing to write under it, the photo fills the card, with the same edge all round.
         val photoOnly = note.images.isNotEmpty() && !note.isSealedShut && note.title.isBlank() && note.content.isBlank() &&
             note.items.none { it.text.isNotBlank() } && (compact || !hasMeta(note, labels))
-        Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.scaledInFlight().fillMaxWidth()) {
             note.images.firstOrNull()?.takeIf { !note.isSealedShut }?.let { name ->
                 Box {
                     // Width ÷ height of the photo, remembered once it has loaded so cards don't jump

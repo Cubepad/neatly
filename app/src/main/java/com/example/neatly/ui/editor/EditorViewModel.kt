@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.neatly.data.ChecklistItem
+import com.example.neatly.data.adding
 import com.example.neatly.data.asText
 import com.example.neatly.data.groups
 import com.example.neatly.data.itemsFromText
@@ -234,19 +235,8 @@ class EditorViewModel(
     }
 
     fun addItem(afterId: String? = null) {
-        // A new item after a sub-item is a sub-item too, so you can keep listing steps.
-        val indent = afterId?.let { id -> _note.value.items.firstOrNull { it.id == id }?.indent } ?: 0
-        val item = ChecklistItem(indent = indent)
-        edit(coalesce = false) { n ->
-            val idx = afterId?.let { id -> n.items.indexOfFirst { it.id == id } } ?: -1
-            val list = n.items.toMutableList()
-            if (idx >= 0) list.add(idx + 1, item) else {
-                // New items go after the last unchecked item so they don't land among done ones.
-                val lastOpen = list.indexOfLast { !it.checked }
-                list.add(lastOpen + 1, item)
-            }
-            n.copy(items = list)
-        }
+        val item = ChecklistItem()
+        edit(coalesce = false) { n -> n.copy(items = n.items.adding(item, afterId)) }
         _focusItem.value = item.id
     }
 

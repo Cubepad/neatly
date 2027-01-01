@@ -55,6 +55,18 @@ fun List<ChecklistItem>.groups(): List<ChecklistGroup> {
     return out
 }
 
+/**
+ * Adds an item after another, or after the last unfinished one. After a sub-item it's one too, and so it is after an
+ * item that has some: as a normal item, it would take them over.
+ */
+fun List<ChecklistItem>.adding(item: ChecklistItem, afterId: String? = null): List<ChecklistItem> {
+    val after = afterId ?: groups().lastOrNull { !it.root.checked }?.all?.last()?.id
+    val at = indexOfFirst { it.id == after } + 1
+    if (at == 0) return this + item
+    val indent = if (afterId == null) 0 else maxOf(this[at - 1].indent, getOrNull(at)?.indent ?: 0)
+    return take(at) + item.copy(indent = indent) + drop(at)
+}
+
 /** Takes items out. Sub-items left without their parent become normal items, rather than joining the one above. */
 fun List<ChecklistItem>.without(gone: (ChecklistItem) -> Boolean): List<ChecklistItem> = groups().flatMap { g ->
     if (gone(g.root)) g.children.filterNot(gone).map { it.copy(indent = 0) } else g.all.filterNot(gone)

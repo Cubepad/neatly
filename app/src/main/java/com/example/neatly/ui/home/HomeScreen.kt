@@ -872,6 +872,7 @@ private fun PinnedCarousel(notes: List<Note>, onOpen: (Note) -> Unit, onLongPres
             Column(
                 Modifier
                     .align(if (image != null) Alignment.BottomStart else Alignment.TopStart)
+                    .scaledInFlight()
                     .graphicsLayer {
                         val range = (info.maxSize - info.minSize).coerceAtLeast(1f)
                         alpha = (0.35f + 0.65f * ((info.size - info.minSize) / range)).coerceIn(0f, 1f)

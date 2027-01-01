@@ -318,11 +318,11 @@ private fun AppContent(
                 if (targetState is Screen.Search || initialState is Screen.Search) {
                     fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(160))
                 } else if (targetState is Screen.Editor || initialState is Screen.Editor) {
-                    // The list waits behind, a little smaller and dimmed, and comes forward as the note closes.
+                    // The list waits behind, dimmed. It keeps still, so a note lands on something that isn't moving.
                     // A note whose card isn't on screen shrinks away instead.
                     if (opening) (fadeIn(tween(200)) + scaleIn(tween(MorphMillis, easing = MorphEasing), initialScale = 0.9f)) togetherWith
-                        (fadeOut(tween(MorphMillis, easing = LinearEasing), targetAlpha = 0.3f) + scaleOut(tween(MorphMillis, easing = MorphEasing), targetScale = 0.95f))
-                    else ((fadeIn(tween(MorphMillis / 2, easing = LinearEasing), initialAlpha = 0.45f) + scaleIn(tween(MorphMillis, easing = MorphEasing), initialScale = 0.95f)) togetherWith
+                        fadeOut(tween(MorphMillis, easing = LinearEasing), targetAlpha = 0.3f)
+                    else (fadeIn(tween(MorphMillis / 2, easing = LinearEasing), initialAlpha = 0.45f) togetherWith
                         (fadeOut(tween(160, delayMillis = 60)) + scaleOut(tween(MorphMillis, easing = MorphEasing), targetScale = 0.8f))).apply { targetContentZIndex = -1f }
                 } else if (opening) {
                     (slideInHorizontally(spatial) { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally(spatial) { -it / 6 } + fadeOut())

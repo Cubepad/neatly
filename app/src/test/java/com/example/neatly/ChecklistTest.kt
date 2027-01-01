@@ -1,6 +1,7 @@
 package com.example.neatly
 
 import com.example.neatly.data.ChecklistItem
+import com.example.neatly.data.adding
 import com.example.neatly.data.asText
 import com.example.neatly.data.groups
 import com.example.neatly.data.itemsFromText
@@ -23,6 +24,15 @@ class ChecklistTest {
         assertEquals("C A a b D", list("A a b C D").moved("A", down = true).show())
         assertEquals("C c A a b", list("A a b C c").moved("C", down = false).show())
         assertEquals("A a C c B", list("A a B C c").moved("C", down = false).show())
+    }
+
+    @Test fun addingAnItem() {
+        fun add(s: String, after: String?) = list(s).adding(ChecklistItem(id = "n", text = "n"), after).show()
+        assertEquals("A b- N C-", add("A b- C-", null)) // Not between an item and its sub-item, or among the finished ones.
+        assertEquals("A- B- N", add("A- B-", null))
+        assertEquals("A n b C", add("A b C", "A")) // A normal item here would take over the sub-items.
+        assertEquals("A b n C", add("A b C", "b"))
+        assertEquals("A b C N", add("A b C", "C"))
     }
 
     @Test fun movingPastFinishedItems() {

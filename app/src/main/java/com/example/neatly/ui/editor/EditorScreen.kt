@@ -402,6 +402,12 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
         transitionSpec = { if (targetState == EnterExitState.Visible) tween(160, delayMillis = 140) else tween(110, delayMillis = 20) },
         label = "bars",
     ) { if (it == EnterExitState.Visible) 1f else 0f }
+    // As it closes, the text goes before the card's own appears, or you'd see both at once. A photo stays,
+    // because the card has the same one.
+    val writing = nav?.transition?.animateFloat(
+        transitionSpec = { if (targetState == EnterExitState.PostExit) tween(75, delayMillis = 45) else snap() },
+        label = "writing",
+    ) { if (it == EnterExitState.PostExit && note.images.isEmpty()) 0f else 1f }
     val barsAlpha = Modifier.graphicsLayer { alpha = bars?.value ?: 1f }
     val flyingShape = remember(radius) { LiveRoundedShape(radius) }
     val inPane = LocalInPane.current
@@ -453,6 +459,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
             }
     ) {
         Scaffold(
+            modifier = Modifier.graphicsLayer { alpha = writing?.value ?: 1f },
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface,
             topBar = {
@@ -1476,7 +1483,7 @@ fun DueChip(due: Long, done: Boolean, onClick: (() -> Unit)?, modifier: Modifier
             Icon(if (overdue) Icons.Rounded.EventBusy else Icons.Rounded.Event, null, Modifier.size(13.dp))
             Spacer(Modifier.width(4.dp))
             Text(
-                if (overdue) "Overdue · ${dueLabel(due)}" else "Due ${dueLabel(due).replaceFirstChar { it.lowercase() }}",
+                if (overdue) "Overdue · ${dueLabel(due)}" else "Due ${dueLabel(due).let { if (days in -1..1) it.lowercase() else it }}",
                 style = MaterialTheme.typography.labelSmall,
             )
         }

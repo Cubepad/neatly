@@ -15,7 +15,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.add
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -108,16 +113,35 @@ fun Modifier.noteSharedBounds(
             sharedContentState = state,
             animatedVisibilityScope = nav,
             boundsTransform = { _, _ -> tween(MorphMillis, easing = MorphEasing) },
-            // Both are laid out once and scaled while they fly, instead of being re-measured (and
-            // their text re-flowed) on every frame, which made it stutter.
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter),
+            // The note is laid out once and scaled while it flies, instead of being re-measured (and its
+            // text re-flowed) on every frame, which made it stutter. A card's background is always the
+            // size of what's flying, so it covers the note right down to the bottom and never snaps to
+            // its own height. What's written on it uses [scaledInFlight].
+            resizeMode = if (follow != null) SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter)
+            else SharedTransitionScope.ResizeMode.RemeasureToBounds,
             // What's arriving fades in over what's leaving, which stays solid underneath until it's
             // covered. If both faded, the list would show through in the middle.
-            enter = fadeIn(if (follow != null) tween(100) else tween(130, delayMillis = 80)),
-            exit = fadeOut(tween(70, delayMillis = if (follow != null) 140 else 110)),
+            enter = fadeIn(if (follow != null) tween(100) else tween(120, delayMillis = 90)),
+            exit = fadeOut(tween(70, delayMillis = if (follow != null) 210 else 110)),
             zIndexInOverlay = if (arriving) 1f else 0f,
             clipInOverlayDuringTransition = if (follow != null) FollowingClip(clip, follow) else OverlayClip(clip),
         ).then(if (follow != null) Modifier.graphicsLayer { follow().let { translationX = it.x; translationY = it.y } } else Modifier)
+    }
+}
+
+/** For what's inside a card: laid out as it is at rest, and scaled to the card's width while that changes in the air. */
+@Composable
+fun Modifier.scaledInFlight(): Modifier {
+    val rest = remember { arrayOfNulls<Constraints>(1) }
+    return layout { measurable, constraints ->
+        if (isLookingAhead) rest[0] = constraints
+        val own = rest[0]?.takeIf { it.hasBoundedWidth && constraints.hasBoundedWidth } ?: constraints
+        val placeable = measurable.measure(own)
+        val scale = if (own.maxWidth > 0 && own.hasBoundedWidth) constraints.maxWidth.toFloat() / own.maxWidth else 1f
+        layout(constraints.constrainWidth(placeable.width), constraints.constrainHeight(placeable.height)) {
+            if (scale == 1f) placeable.place(0, 0)
+            else placeable.placeWithLayer(0, 0) { transformOrigin = TransformOrigin(0f, 0f); scaleX = scale; scaleY = scale }
+        }
     }
 }
 
