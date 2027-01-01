@@ -192,6 +192,14 @@ internal static class WindowCheck
             window.JoinItem(split, 1, window.ItemBox(1)!); await Settle();
             Check("Backspace at its start joins them again", "milk and eggs", string.Join("|", split.Items.Select(i => i.Text)));
             window.Remove(split); window.Open(list); await Settle();
+            var steps = window.Notes.Create(checklist: true); steps.Items[0].Text = "Paint";
+            steps.InsertItem(1, 1).Text = "Primer"; steps.InsertItem(2, 1).Text = "Brush"; steps.InsertItem(3).Text = "Tidy"; window.Notes.Save(steps);
+            window.BuildNav(); window.SaveNow(); window.Open(steps); await Settle();
+            window.TickItem(0); await Settle();
+            Check("ticking an item ticks its sub-items", "xxx- xxx-", window.TicksShown + " " + string.Concat(steps.Items.Select(i => i.Checked ? 'x' : '-')));
+            window.TickItem(0); await Settle();
+            Check("unticking it leaves them", "-xx-", window.TicksShown);
+            window.Remove(steps); window.Open(list); await Settle();
             Check("a checklist with a two-line title", ("Two\nlines", true, 1), (list.Title, list.IsChecklist, list.Items.Count));
 
             // Empty a note, then use its history: it must not be deleted on the way.

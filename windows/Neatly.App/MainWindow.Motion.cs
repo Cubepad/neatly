@@ -167,11 +167,13 @@ public sealed partial class MainWindow
     internal void AddItemFirst() => AddItem(_note!, 0, 0, "Sand the doors");
     internal void ShowNothing() => Shut();
     internal void PickTheme(string key) => Options.Pick(key);
-    internal void TickLast()
+    internal void TickLast() { for (var i = 0; i < 2; i++) TickItem(Checklist.Children.Count - 1); }
+    internal void TickItem(int index)
     {
-        foreach (var check in Checklist.Children.OfType<Grid>().Select(r => (CheckBox)r.Children[0]).TakeLast(1))
-            for (var i = 0; i < 2; i++) ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)new Microsoft.UI.Xaml.Automation.Peers.CheckBoxAutomationPeer(check).GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Toggle)).Toggle();
+        var check = (CheckBox)((Grid)Checklist.Children[index]).Children[0];
+        ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)new Microsoft.UI.Xaml.Automation.Peers.CheckBoxAutomationPeer(check).GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Toggle)).Toggle();
     }
+    internal string TicksShown => string.Concat(Checklist.Children.OfType<Grid>().Select(r => ((CheckBox)r.Children[0]).IsChecked == true ? 'x' : '-'));
 #endif
 
     private void Celebrate(FrameworkElement from)

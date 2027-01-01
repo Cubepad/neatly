@@ -451,8 +451,12 @@ public sealed partial class MainWindow
             check.Click += (_, _) =>
             {
                 var had = AllDone(note);
-                item.Checked = check.IsChecked == true;
-                box.Opacity = item.Checked ? 0.55 : 1;
+                note.Tick(item, check.IsChecked == true);
+                foreach (var (row, i) in Checklist.Children.OfType<Grid>().Zip(items))
+                {
+                    ((CheckBox)row.Children[0]).IsChecked = i.Checked; // Its sub-items may have been ticked with it.
+                    ((TextBox)row.Children[1]).Opacity = i.Checked ? 0.55 : 1;
+                }
                 Changed();
                 if (!had && AllDone(note)) { Celebrate(check); Motion.Pop(ProgressText); }
             };

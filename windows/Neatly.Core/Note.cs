@@ -92,6 +92,14 @@ public sealed class Note
         return new(this, item);
     }
 
+    /// <summary>Ticks or unticks an item. Ticking one ticks its sub-items too; unticking leaves them, as on Android.</summary>
+    public void Tick(ChecklistItem item, bool on)
+    {
+        item.Checked = on;
+        if (!on || item.Indent > 0) return;
+        foreach (var under in Items.SkipWhile(i => i.Id != item.Id).Skip(1).TakeWhile(i => i.Indent > 0)) under.Checked = true;
+    }
+
     public void RemoveItem(ChecklistItem item)
     {
         if ((_json["items"] as JsonArray)?.Remove(item.Json) == true) Touch();

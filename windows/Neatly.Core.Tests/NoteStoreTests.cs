@@ -55,6 +55,21 @@ public sealed class NoteStoreTests : IDisposable
     }
 
     [Fact]
+    public void TickingAnItemTicksItsSubItems()
+    {
+        using var s = Open();
+        var l = s.Create(checklist: true); l.Items[0].Text = "Paint";
+        l.InsertItem(1, 1).Text = "Primer"; l.InsertItem(2, 1).Text = "Brush"; l.InsertItem(3).Text = "Tidy"; l.InsertItem(4, 1).Text = "Sweep";
+        l.Tick(l.Items[0], true);
+        Assert.Equal([true, true, true, false, false], l.Items.Select(i => i.Checked));
+        l.Tick(l.Items[1], false);
+        l.Tick(l.Items[0], false); // Unticking leaves them.
+        Assert.Equal([false, false, true, false, false], l.Items.Select(i => i.Checked));
+        l.Tick(l.Items[4], true);
+        Assert.Equal([false, false, true, false, true], l.Items.Select(i => i.Checked));
+    }
+
+    [Fact]
     public void NothingReadableIsOnDisk()
     {
         using (var s = Open())

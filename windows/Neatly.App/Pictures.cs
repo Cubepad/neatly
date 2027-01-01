@@ -70,6 +70,8 @@ internal static class Pictures
             var lake = Text("Weekend at the lake", "Cabin key is under the blue pot. Bring the big torch.", "default", travel);
             store.AddPhotos(lake, [store.Photos.Add(await Lake()), store.Photos.Add(await Lake(700, 1050)), store.Photos.Add(await Lake(1500, 600))]);
             store.AddPhotos(Text("Phone wallpaper", "", "lavender"), [store.Photos.Add(await Lake(600, 1100))]);
+            store.AddPhotos(Text("", "", "sky"), [store.Photos.Add(await Lake(900, 700))]);
+            var only = Text("", "", "default"); store.AddPhotos(only, [store.Photos.Add(await Lake(1200, 800)), store.Photos.Add(await Lake())]); store.SetPinned(only, true);
             var trip = Text("Lisbon in spring", "# Things to do\n- Tram 28 before breakfast\n- **Pastéis** in Belém, twice\n- Sunset at the *Miradouro da Graça*\n\n## Where we're staying\nA small flat near ==Alfama==, up four flights of stairs.\n> Pack light!\nWifi code: `alfama-1974` by the door\n\n1. Book the train to Sintra\n2. Check in online at https://flytap.com", "peach", travel, home);
             store.SetPinned(trip, true); store.SetPinned(shop, true);
             window.BuildNav(); window.SaveNow(); window.New(false); window.Trash(window.OpenNote!); // Shows everything above.

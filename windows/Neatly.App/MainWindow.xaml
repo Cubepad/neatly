@@ -56,15 +56,18 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <local:PhotoBox Ratio="{x:Bind PhotoRatio, Mode=OneWay}" Margin="6,6,6,0" CornerRadius="{ThemeResource ControlCornerRadius}" Background="{ThemeResource ChipBrush}" Visibility="{x:Bind HasPhoto, Mode=OneWay}">
+                        <local:PhotoBox Ratio="{x:Bind PhotoRatio, Mode=OneWay}" Margin="{x:Bind PhotoEdge, Mode=OneWay}" CornerRadius="{ThemeResource ControlCornerRadius}" Background="{ThemeResource ChipBrush}" Visibility="{x:Bind HasPhoto, Mode=OneWay}">
                             <!-- Seen while the photo loads, or if it isn't here. -->
                             <FontIcon Glyph="&#xE8B9;" FontSize="22" Opacity="0.4" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                             <Image Source="{x:Bind Photo, Mode=OneWay}" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <Border Background="#8C000000" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="9,3" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="{x:Bind HasMorePhotos, Mode=OneWay}">
                                 <TextBlock Text="{x:Bind PhotoCount, Mode=OneWay}" Style="{StaticResource SmallText}" Foreground="White" />
                             </Border>
+                            <Border Background="#8C000000" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="6" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="{x:Bind PinnedPhoto, Mode=OneWay}">
+                                <FontIcon Glyph="&#xE840;" FontSize="14" Foreground="White" AutomationProperties.Name="Pinned" />
+                            </Border>
                         </local:PhotoBox>
-                        <Grid Grid.Row="1" Padding="16,13,16,14" RowSpacing="7">
+                        <Grid Grid.Row="1" Padding="16,13,16,14" RowSpacing="7" Visibility="{x:Bind HasText, Mode=OneWay}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />

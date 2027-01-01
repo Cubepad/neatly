@@ -58,6 +58,10 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
     public Visibility HasPhoto => Note.Photos.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public string PhotoCount => Note.Photos.Count.ToString();
+    /// <summary>With nothing to write under it, the photo fills the card, with the same edge all round.</summary>
+    public Visibility HasText { get; private set; }
+    public Thickness PhotoEdge => new(6, 6, 6, HasText == Visibility.Visible ? 0 : 6);
+    public Visibility PinnedPhoto => HasText == Visibility.Visible ? Visibility.Collapsed : Pinned;
     public Visibility HasMorePhotos => Note.Photos.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
 
     private const int KeepPhotos = 60;
@@ -135,6 +139,7 @@ public sealed partial class NoteRow(Note note, Func<string, Task<ImageSource?>> 
 
         var labels = Note.LabelIds.Select(l => store.LabelById(l)?.Name).OfType<string>().ToList();
         if (!labels.SequenceEqual(_labels) || _most != Look.Labels) { (_labels, _most) = (labels, Look.Labels); Labels = labels.Count > _most ? [labels[0], $"+{labels.Count - 1}"] : [.. labels]; }
+        HasText = Note.Photos.Count > 0 && Note.Title.Trim().Length == 0 && body.Trim().Length == 0 && written.Count == 0 && labels.Count == 0 && !Note.IsTrashed ? Visibility.Collapsed : Visibility.Visible;
         HasPreview = Preview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Pinned = Note.IsPinned ? Visibility.Visible : Visibility.Collapsed;
         Fill = Palette.Brush(Note.Color, dark) ?? Palette.Theme("CardBrush", dark);
