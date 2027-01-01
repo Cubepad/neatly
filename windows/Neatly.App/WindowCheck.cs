@@ -56,11 +56,52 @@ internal static class WindowCheck
         try
         {
             var first = window;
-            if (part is not ("large" or "reminders" or "finding")) await Everyday(); else { window = Start(); e = window.TextEditor; }
-            if (part is not ("large" or "everyday" or "finding")) await Reminders();
-            if (part is not ("everyday" or "reminders" or "large")) await FindingThings();
-            if (part is not ("everyday" or "reminders" or "finding")) await Large();
+            bool Wants(string p) => part == "" || part == p;
+            if (Wants("everyday")) await Everyday(); else { window = Start(); e = window.TextEditor; }
+            if (Wants("reminders")) await Reminders();
+            if (Wants("finding")) await FindingThings();
+            if (Wants("moving")) await Moving();
+            if (Wants("large")) await Large();
             window.RequestClose(); first.RequestClose(); // The app ends with its last window, so that one stays until now.
+
+            async Task Moving()
+            {
+                if (window != first) window.RequestClose(); window = Start(); e = window.TextEditor; await Task.Delay(300);
+                var store = window.Notes!;
+                Note Make(string title, string text) { var n = store.Create(); n.Title = title; n.Content = text; store.Save(n); Thread.Sleep(3); return n; }
+                Note a = Make("A", "milk [[B]]"), b = Make("B", "oats"), c = Make("C", "milk"); var home = store.AddLabel("Home"); store.SetLabel(c, home.Id, true);
+                string Where() => window.Heading.Split(' ')[0] + ":" + (window.ListShown || window.Choices.NoteBeside ? "" : "over:") + window.OpenNote?.Title;
+                async Task<string> Do(Action act) { act(); await Settle(); await Settle(); return Where().Replace(Times.Greeting.Split(' ')[0], "Notes"); }
+                window.PutBeside(false); window.BuildNav(); window.GoHome(); await Settle();
+
+                // With notes opening over the list.
+                Check("there's nowhere to go at first", (false, false), (window.CanGoBack, window.CanGoForward));
+                Check("a note opens over the list", "Notes:over:A", await Do(() => window.Open(a)));
+                Check("clicking Notes in the menu closes it", "Notes:", await Do(() => window.ClickMenu("Notes")));
+                Check("forward opens it again", "Notes:over:A", await Do(window.Forward));
+                Check("back closes it", "Notes:", await Do(window.Back));
+                await Do(window.Forward); Check("so does Esc, and forward still opens it", ("Notes:", "Notes:over:A"), (await Do(window.CloseNote), await Do(window.Forward)));
+                Check("a link goes on to another note", "Notes:over:B", await Do(() => window.OpenLinked("B")));
+                Check("closing that goes to the list", "Notes:", await Do(() => window.ClickMenu("Notes")));
+                Check("and back and forward know both", ("Notes:over:A", "Notes:", "Notes:over:B", false), (await Do(window.Back), await Do(window.Forward), await Do(window.Forward), window.CanGoForward));
+                await Do(window.CloseNote); Check("pages are places too", "Archive:", await Do(() => window.ClickMenu("Archive")));
+                await Do(() => window.ClickMenu("Home")); await Do(() => window.Open(c)); await Do(() => window.ShowSettings(true));
+                Check("back from settings is the note you had open", ("Home:over:C", false), (await Do(window.Back), window.SettingsShown));
+                Check("then its label, the archive and the notes", ("Home:", "Archive:", "Notes:"), (await Do(window.Back), await Do(window.Back), await Do(window.Back)));
+                Check("and forward through them again", ("Archive:", "Home:", "Home:over:C"), (await Do(window.Forward), await Do(window.Forward), await Do(window.Forward)));
+                await Do(window.Forward); Check("to settings", (true, false), (window.SettingsShown, window.CanGoForward)); await Do(() => window.ClickMenu("Notes"));
+                window.SearchBox.Text = "mi"; await Task.Delay(300); window.SearchBox.Text = "milk"; await Task.Delay(300); await Do(() => window.Open(a));
+                Check("back from a note you searched for is the search", ("Search:", "milk"), (await Do(window.Back), window.SearchBox.Text));
+                Check("and then what was there before it", ("Notes:", ""), (await Do(window.Back), window.SearchBox.Text));
+                await Task.Delay(300); Check("forward searches again", ("Search:", "milk", 2), (await Do(window.Forward), window.SearchBox.Text, window.Rows.Count));
+                await Task.Delay(300); await Do(window.Forward); await Task.Delay(300); Check("and opens the note from it", "Search:over:A", await Do(() => { }));
+                await Do(window.GoHome); await Do(() => window.Open(b)); await Do(() => window.Trash(b)); Check("a note you threw away isn't a place", ("Notes:", false), (await Do(() => { }), window.CanGoForward));
+                await Do(() => window.New(false)); await Do(window.Back); Check("nor is an empty one you left", ("Notes:", false), (await Do(() => { }), window.CanGoForward));
+
+                // With them beside it.
+                await Do(() => window.PutBeside(true)); await Do(() => window.Open(a)); await Do(() => window.Open(c)); Check("beside the list, back is the note before", ("Notes:A", "Notes:C"), (await Do(window.Back), await Do(window.Forward)));
+                store.DeleteLabel(home); window.BuildNav(); for (var i = 0; i < 40 && window.CanGoBack; i++) await Do(window.Back); Check("back ends at the beginning", (false, true), (window.CanGoBack, window.CanGoForward));
+            }
 
             async Task FindingThings()
             {
@@ -452,9 +493,9 @@ internal static class WindowCheck
                 Check("more columns fit", true, window.Columns > 2);
                 window.Open(openBefore); await Task.Delay(150);
                 Check("a note opens over the list", (false, true, openBefore), (window.ListShown, window.NoteShown, window.OpenNote));
-                window.GoBack(); await Task.Delay(150);
+                window.CloseNote(); await Task.Delay(150);
                 Check("and closes again", (true, false, (Neatly.Core.Note?)null), (window.ListShown, window.NoteShown, window.OpenNote));
-                window.New(false); await Task.Delay(100); var before = window.Notes!.Notes.Count; window.GoBack(); await Task.Delay(100);
+                window.New(false); await Task.Delay(100); var before = window.Notes!.Notes.Count; window.CloseNote(); await Task.Delay(100);
                 Check("going back from an empty note removes it", before - 1, window.Notes.Notes.Count);
                 window.Open(openBefore); window.Trash(openBefore); await Task.Delay(100);
                 Check("trashing it goes back to the list", (true, (Neatly.Core.Note?)null), (window.ListShown, window.OpenNote));
@@ -462,10 +503,10 @@ internal static class WindowCheck
                 // Do things faster than the cards can fly. Windows fails if the list changes under one that hasn't landed.
                 foreach (var wait in (int[])[0, 1, 20, 60, 120, 200])
                 {
-                    window.Open(openBefore); await Task.Delay(wait); window.SetPinned(openBefore, !openBefore.IsPinned); await Task.Delay(wait); window.GoBack();
+                    window.Open(openBefore); await Task.Delay(wait); window.SetPinned(openBefore, !openBefore.IsPinned); await Task.Delay(wait); window.CloseNote();
                     await Task.Delay(wait); window.SetPinned(openBefore, !openBefore.IsPinned); await Task.Delay(wait);
                     window.Open(openBefore); await Task.Delay(wait); window.Trash(openBefore); await Task.Delay(wait); window.UndoLast(); await Task.Delay(wait);
-                    window.New(false); await Task.Delay(wait); window.GoBack(); await Task.Delay(wait);
+                    window.New(false); await Task.Delay(wait); window.CloseNote(); await Task.Delay(wait);
                     window.PutBeside(true); await Task.Delay(wait); window.PutBeside(false); await Task.Delay(wait);
                 }
                 Check("hurrying through all that leaves the list as it was", (true, true, (Neatly.Core.Note?)null), (window.ListShown, window.Notes.Notes.Contains(openBefore) && !openBefore.IsTrashed, window.OpenNote));

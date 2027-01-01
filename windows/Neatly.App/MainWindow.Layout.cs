@@ -146,7 +146,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Closes the note that's covering the list.</summary>
-    internal void GoBack()
+    internal void CloseNote()
     {
         if (!Reading) return;
         var was = _note!;
@@ -161,21 +161,14 @@ public sealed partial class MainWindow
         (NoteList.ContainerFromItem(row) as Control)?.Focus(FocusState.Programmatic);
     }
 
-    private void OnBack(object sender, RoutedEventArgs e) => GoBack();
+    private void OnBack(object sender, RoutedEventArgs e) => CloseNote();
     private void OnHide(object sender, RoutedEventArgs e) => PutBeside(false);
 
     private void OnPaperKey(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Escape || !Reading) return;
         e.Handled = true;
-        GoBack();
-    }
-
-    private void OnPaperPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (!Reading || !e.GetCurrentPoint(Paper).Properties.IsXButton1Pressed) return;
-        e.Handled = true;
-        GoBack();
+        CloseNote();
     }
 
     private void OnViewOpening(object? sender, object e)

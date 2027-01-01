@@ -149,7 +149,7 @@ internal static class Pictures
             Size(1600, 1000); await Shot("large");
             window.Choices.Cards = CardLayout.One; window.LayOut(); Size(1240, 800); await Task.Delay(600); await Shot("one-column");
             window.PutBeside(false); window.Choices.Cards = CardLayout.Fill; window.LayOut(); await Both("hidden");
-            window.Open(trip); await Shot("reading"); window.GoBack();
+            window.Open(trip); await Shot("reading"); window.CloseNote();
             window.PutBeside(true); window.Choices.Cards = CardLayout.Two; window.LayOut(); }
             window.Open(trip);
             if (Want("themes")) {
@@ -256,7 +256,7 @@ internal static class Pictures
         await Scene("empty", window.ShowNothing, 700);
         await Scene("hide", () => window.PutBeside(false));
         await Scene("read", () => window.Open(trip));
-        await Scene("back", window.GoBack);
+        await Scene("back", window.CloseNote);
         await Scene("show", () => window.PutBeside(true));
         window.Open(lake); await Scene("photo", () => window.ShowPhoto(lake, 0), 600);
         await Scene("photo-close", window.CloseViewer);

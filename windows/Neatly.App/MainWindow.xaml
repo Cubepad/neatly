@@ -220,7 +220,11 @@
         </Grid.RowDefinitions>
         <TitleBar x:Name="AppTitleBar" IsPaneToggleButtonVisible="True" PaneToggleRequested="OnPaneToggle">
             <TitleBar.LeftHeader>
-                <StackPanel Orientation="Horizontal" Spacing="9" Padding="4,0,0,0">
+                <StackPanel Orientation="Horizontal" Spacing="9">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="BackArrow" Style="{StaticResource SubtleButtonStyle}" Width="36" Height="32" Padding="0" IsEnabled="False" Click="OnBackArrow" ToolTipService.ToolTip="Back (Alt+Left)" AutomationProperties.Name="Back"><FontIcon Glyph="&#xE72B;" FontSize="14" /></Button>
+                        <Button x:Name="ForwardArrow" Style="{StaticResource SubtleButtonStyle}" Width="36" Height="32" Padding="0" IsEnabled="False" Click="OnForwardArrow" ToolTipService.ToolTip="Forward (Alt+Right)" AutomationProperties.Name="Forward"><FontIcon Glyph="&#xE72A;" FontSize="14" /></Button>
+                    </StackPanel>
                     <Image Source="ms-appx:///Assets/Logo.png" Width="22" Height="22" VerticalAlignment="Center" />
                     <TextBlock Text="Neatly" Style="{StaticResource TitleText}" FontSize="17" VerticalAlignment="Center" />
                 </StackPanel>
@@ -373,7 +377,7 @@
                 </local:Divider>
 
                 <!-- The open note -->
-                <Grid x:Name="Paper" Grid.Column="2" SizeChanged="OnPaperSized" KeyDown="OnPaperKey" PointerPressed="OnPaperPressed" Margin="0,4,12,12" CornerRadius="{ThemeResource OverlayCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}" Translation="0,0,12">
+                <Grid x:Name="Paper" Grid.Column="2" SizeChanged="OnPaperSized" KeyDown="OnPaperKey" Margin="0,4,12,12" CornerRadius="{ThemeResource OverlayCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}" Translation="0,0,12">
                     <Grid.Shadow><ThemeShadow /></Grid.Shadow>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />

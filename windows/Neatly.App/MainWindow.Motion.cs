@@ -166,6 +166,12 @@ public sealed partial class MainWindow
     }
     internal void AddItemFirst() => AddItem(_note!, null, "Sand the doors");
     internal void ShowNothing() => Shut();
+    internal bool SettingsShown => _page == Options;
+    internal void ClickMenu(string name)
+    {
+        var item = Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>().First(i => i.Content as string == name);
+if (Nav.SelectedItem == (object)item) ShowListAgain(); else Nav.SelectedItem = item;
+    }
     internal void PickTheme(string key) => Options.Pick(key);
     internal void TickLast() { for (var i = 0; i < 2; i++) TickItem(0); }
     internal void TickItem(int index)

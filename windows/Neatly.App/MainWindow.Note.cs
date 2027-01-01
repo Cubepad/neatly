@@ -147,6 +147,7 @@ public sealed partial class MainWindow
         CloseFind(stay: false); HideLinks();
         if (_settings.NoteBeside || !Motion.On) Clear(); else _ = ClearLater();
         LayOut();
+        Went();
 
         // The page is fading away, so it keeps looking like the note until it's gone.
         async Task ClearLater() { await Task.Delay(Motion.Arrive); if (_note == null) Clear(); }

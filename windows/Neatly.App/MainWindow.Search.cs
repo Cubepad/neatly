@@ -11,6 +11,7 @@ namespace NeatlyApp;
 public sealed partial class MainWindow
 {
     private SearchFilters _filters = new();
+    private string _words = ""; // The words the list was last made for.
     private SearchScope? _scope; // Null until one is chosen: then it's the trash if that's where you are.
 
     private NoteType Type => (NoteType)Math.Max(0, Types.Items.IndexOf(Types.SelectedItem));
@@ -23,21 +24,22 @@ public sealed partial class MainWindow
 
     private void StopSearching()
     {
-        (_filters, _scope) = (new(), null);
+        (_filters, _scope, _words) = (new(), null, "");
         Search.Text = "";
         Types.SelectedItem = Types.Items[0];
     }
 
-    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => Look();
+    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) { if (Search.Text.Trim() != _words) Look(); } // Windows says so a moment later, when it may have been dealt with.
 
     /// <summary>Shows what the words and filters find.</summary>
     private void Look()
     {
+        _words = Search.Text.Trim();
         StopPicking();
         if (Searching)
         {
             if (_page != null) { ShowPage(null); BuildNav(); }
-            CloseViewer(); GoBack();
+            CloseViewer(); CloseNote();
         }
         Refresh();
     }

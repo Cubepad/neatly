@@ -121,7 +121,11 @@ public sealed partial class MainWindow : Window
         Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => OnFindKey(false));
         Shortcut(VirtualKey.H, VirtualKeyModifiers.Control, () => OnFindKey(true));
         Shortcut(VirtualKey.F9, VirtualKeyModifiers.None, () => PutBeside(!_settings.NoteBeside));
-        Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, GoBack);
+        Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, Back);
+        Shortcut(VirtualKey.Right, VirtualKeyModifiers.Menu, Forward);
+        Shortcut(VirtualKey.GoBack, VirtualKeyModifiers.None, Back);
+        Shortcut(VirtualKey.GoForward, VirtualKeyModifiers.None, Forward);
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnMouseArrows), true);
         Root.PreviewKeyDown += (_, k) => { if (k.Key == VirtualKey.Escape && (_drag != null || Picking)) { k.Handled = true; if (_drag != null) Cancel(); else StopPicking(); } };
         Root.ActualThemeChanged += (_, _) => { BuildNav(); Refresh(); Tint(); if (_note != null) ShowState(); };
         Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) SaveNow(); else { Refresh(); if (_page == Sync) Sync.Update(); if (_sync.On && DateTimeOffset.Now - (_sync.LastAt ?? default) > TimeSpan.FromSeconds(30)) _ = _sync.Run(); } };
@@ -329,7 +333,7 @@ public sealed partial class MainWindow : Window
         if (page != null) { SaveNow(); StopPicking(); }
         if (page == Sync) Sync.Update(); else if (page == Options) Options.Update();
         foreach (var e in (UIElement[])[Sync, Options, NotesView]) e.Visibility = e == (page ?? NotesView) ? Visibility.Visible : Visibility.Collapsed;
-        if (changed) Motion.Enter(page ?? NotesView, 18);
+        if (changed) { Motion.Enter(page ?? NotesView, 18); Went(); }
     }
 
     /// <summary>Marks Sync in the menu when it has stopped, wherever you are in the app.</summary>
@@ -357,7 +361,15 @@ public sealed partial class MainWindow : Window
     private async void OnNavInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs e)
     {
         if (e.InvokedItemContainer == _newLabelItem) await EditLabel(null);
-        else if (Searching && _page == null && ReferenceEquals(e.InvokedItemContainer, Nav.SelectedItem)) Go(_section, _label); // Back to what it shows.
+        else if (_page == null && ReferenceEquals(e.InvokedItemContainer, Nav.SelectedItem)) ShowListAgain();
+    }
+
+    /// <summary>What's chosen in the menu was clicked again, which is for getting back to the list itself.</summary>
+    private void ShowListAgain()
+    {
+        if (Searching) { Go(_section, _label); OpenFirst(); }
+        else if (Reading) CloseNote();
+        else { StopPicking(); _scroller?.ChangeView(null, 0, null); }
     }
 
     // ---- The list ----------------------------------------------------------------------------
@@ -398,6 +410,7 @@ public sealed partial class MainWindow : Window
     private void Refresh(bool afresh = false)
     {
         if (_store == null) return;
+        Went();
         var wanted = Wanted().Select(n => _rows.TryGetValue(n, out var row) ? row : _rows[n] = new(n, async name => await Decode(name, width: _photoWidth), name => Store.Photos.Ratio(name))).ToList();
         foreach (var gone in _rows.Keys.Except(Store.Notes).ToList()) _rows.Remove(gone);
         if (Picking && _picks.RemoveWhere(n => !wanted.Any(r => r.Note == n)) > 0) { Later(ShowPicks); }
@@ -552,7 +565,7 @@ public sealed partial class MainWindow : Window
             ShowCard(row);
             return;
         }
-        if (NoteList.SelectionMode == ListViewSelectionMode.Single && !IsHeld(VirtualKey.Control)) NoteList.SelectedItem = row;
+        if (NoteList.SelectionMode == ListViewSelectionMode.Single && !IsHeld(VirtualKey.Control)) { _stepping = true; NoteList.SelectedItem = row; }
         next.Focus(FocusState.Keyboard);
         ShowCard(row);
     }
