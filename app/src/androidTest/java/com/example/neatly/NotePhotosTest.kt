@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.neatly.data.ChecklistItem
 import com.example.neatly.data.ImageStore
 import com.example.neatly.data.Note
+import com.example.neatly.data.withTick
 import com.example.neatly.data.NoteLocks
 import com.example.neatly.data.ReminderRepeat
 import com.example.neatly.reminders.ReminderReceiver
@@ -593,11 +594,11 @@ class NotePhotosTest {
         assertEquals("waiting", stored(a.id).content)
     }
 
-    @Test fun anItemTickedInTheListStaysTicked() = runBlocking {
+    @Test fun anItemTickedElsewhereStaysTickedAfterUndo() = runBlocking {
         val id = repo.save(Note(title = "A", isChecklist = true, items = listOf(ChecklistItem("1", "one"), ChecklistItem("2", "two")))).also { created += it }
         val a = repo.get(id)!!
         val editor = editor(a)
-        quietly(id, { it.items[0].checked }) { toggleChecklistItem(a, "1") }
+        NoteLocks.edit(repo, listOf(id)) { it.withTick("1", true, System.currentTimeMillis()) }
         editor.type { setItemText("2", "changed") }
         editor.save()
         assertEquals(listOf(true to "one", false to "changed"), stored(id).items.map { it.checked to it.text })

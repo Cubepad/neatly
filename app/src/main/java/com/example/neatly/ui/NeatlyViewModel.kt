@@ -15,7 +15,6 @@ import com.example.neatly.data.NotePhotos
 import com.example.neatly.data.NotesRepository
 import com.example.neatly.data.Settings
 import com.example.neatly.data.SettingsStore
-import com.example.neatly.data.withTick
 import com.example.neatly.data.SortOrder
 import com.example.neatly.data.SwipeAction
 import com.example.neatly.reminders.ReminderScheduler
