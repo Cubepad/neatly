@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -57,7 +58,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -98,6 +102,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import kotlin.math.abs
+
+/** How a back gesture turns into movement: eager at first, then it resists. Material's own curve. */
+private val BackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 
 private enum class EditorSheet { Color, Labels, Reminder }
 private enum class ToolbarMode { Main, Format }
@@ -339,6 +347,11 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
 
     // ---- Predictive back ---------------------------------------------------------------------
     var backProgress by remember { mutableFloatStateOf(0f) }
+    // The note leans after the finger: [hold] is how far the gesture has got, [lean] which way.
+    val hold = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    var lean by remember { mutableStateOf(Offset.Zero) }
+    var hasCard by remember { mutableStateOf(true) }
     val navBack = LocalNavBack.current
     val inPaneBack = LocalInPane.current
     if (inPaneBack) {
@@ -349,12 +362,26 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
         // Full screen: the gesture scrubs the real close animation (the note shrinks into its card
         // and the list shows behind it). Beside the list there's nothing to reveal, so it just eases back.
         val scrub = if (inPaneBack) null else navBack
+        var startY = Float.NaN
         try {
-            events.collect { e -> if (scrub != null) scrub.seek(e.progress) else backProgress = e.progress }
+            events.collect { e ->
+                if (scrub == null) { backProgress = e.progress; return@collect }
+                if (startY.isNaN()) startY = e.touchY
+                // Moves most at first and then resists. It only ever gets part of the way: letting go does the rest.
+                val p = BackEasing.transform(e.progress.coerceIn(0f, 1f))
+                lean = with(density) {
+                    val side = if (e.swipeEdge == BackEventCompat.EDGE_RIGHT) -1 else 1
+                    Offset(side * 12.dp.toPx(), ((e.touchY - startY) * 0.08f).coerceIn(-28.dp.toPx(), 28.dp.toPx()))
+                }
+                hold.snapTo(p)
+                scrub.seek(morphTimeAt(p * 0.15f))
+            }
             close()
+            scope.launch { hold.animateTo(0f, tween(MorphMillis - 100, easing = MorphEasing)) }
         } catch (e: CancellationException) {
             backProgress = 0f
             scrub?.cancel?.invoke()
+            scope.launch { hold.animateTo(0f, tween(220, easing = LinearOutSlowInEasing)) }
             throw e
         }
     }
@@ -362,13 +389,20 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
     // Rounded like a card while flying in/out, square once fully open.
     val nav = LocalNavScope.current
     val navCorner = nav?.transition?.animateDp(
-        // Round off almost immediately, so a half-finished back swipe never shows square corners.
-        transitionSpec = { tween(90, easing = FastOutSlowInEasing) },
+        // Round off almost immediately, so a half-finished back swipe never shows square corners,
+        // and stay round until the note nearly fills the screen.
+        transitionSpec = { if (targetState == EnterExitState.Visible) tween(MorphMillis - 60, easing = FastOutLinearInEasing) else tween(90, easing = FastOutSlowInEasing) },
         label = "corner",
     ) { if (it == EnterExitState.Visible) 0.dp else 28.dp }
     // The radius is only ever read while drawing, so the (large) editor isn't recomposed on every
     // frame of the open / close animation.
-    val radius = remember(navCorner) { { maxOf(navCorner?.value ?: 0.dp, (backProgress * 48).dp) } }
+    val radius = remember(navCorner) { { maxOf(navCorner?.value ?: 0.dp, (backProgress * 48).dp, (hold.value * 56).dp.coerceAtMost(28.dp)) } }
+    // The bars belong to the open note, so they go before it becomes a card and come once it's open.
+    val bars = nav?.transition?.animateFloat(
+        transitionSpec = { if (targetState == EnterExitState.Visible) tween(160, delayMillis = 140) else tween(110, delayMillis = 20) },
+        label = "bars",
+    ) { if (it == EnterExitState.Visible) 1f else 0f }
+    val barsAlpha = Modifier.graphicsLayer { alpha = bars?.value ?: 1f }
     val flyingShape = remember(radius) { LiveRoundedShape(radius) }
     val inPane = LocalInPane.current
 
@@ -399,13 +433,14 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
             .fillMaxSize()
             .onPreviewKeyEvent(::shortcut)
             .graphicsLayer {
-                val s = 1f - backProgress * (if (inPane) 0.04f else 0.08f)
+                // With no card to go back to, it just shrinks a little.
+                val s = 1f - backProgress * 0.04f - (if (hasCard) 0f else hold.value * 0.06f)
                 scaleX = s; scaleY = s
                 translationX = backProgress * 24.dp.toPx()
                 shape = RoundedCornerShape(radius())
                 clip = true
             }
-            .noteSharedBounds(note.id, flyingShape, scaleContent = true)
+            .noteSharedBounds(note.id, flyingShape, follow = { lean * hold.value }, onMatch = { hasCard = it })
             // Also round the (scaled) content itself, so its top edge never shows square corners.
             .clip(flyingShape)
             .background(container)
@@ -421,7 +456,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface,
             topBar = {
-                Column {
+                Column(barsAlpha) {
                 TopAppBar(
                     navigationIcon = {
                         FilledTonalIconButton(onClick = { haptics.click(); close() }, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
@@ -622,6 +657,7 @@ fun EditorScreen(app: NeatlyViewModel, screen: Screen.Editor) {
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .then(barsAlpha)
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(bottom = FloatingToolbarDefaults.ScreenOffset),
@@ -1069,26 +1105,48 @@ private fun Checklist(items: List<ChecklistItem>, vm: EditorViewModel) {
     val groups = items.groups()
     val open = groups.filterNot { it.root.checked }.flatMap { it.all }
     val done = groups.filter { it.root.checked }.flatMap { it.all }
-    val openIds = open.map { it.id }.toSet()
-    val doneCount = items.count { it.checked }
+    val written = items.filter { it.text.isNotBlank() }
+    val doneCount = written.count { it.checked }
     var showDone by rememberSaveable { mutableStateOf(true) }
     val haptics = rememberHaptics()
 
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
-    var rowHeight by remember { mutableIntStateOf(1) }
+    val heights = remember { mutableMapOf<String, Int>() }
+    val gap = with(LocalDensity.current) { 4.dp.roundToPx() }
+    // Solid, or the row's own shadow would show through it.
+    val lifted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f).compositeOver(noteContainerColor(vm.note.collectAsStateWithLifecycle().value.colorKey))
+    // Picking up an item picks up its sub-items too.
+    val dragged = draggingId?.let { id -> groups.firstOrNull { it.root.id == id }?.all?.map { it.id }?.toSet() ?: setOf(id) }.orEmpty()
+
+    /** Moves what's being dragged past the next item (or group) once it's halfway over it. */
+    fun settleDrag(id: String) {
+        while (true) {
+            val down = dragOffset > 0
+            val now = vm.note.value.items.groups().filterNot { it.root.checked }
+            val at = now.indexOfFirst { it.root.id == id }
+            val next = if (at >= 0) now.getOrNull(if (down) at + 1 else at - 1)?.all else {
+                val shown = now.flatMap { it.all }
+                shown.getOrNull(shown.indexOfFirst { it.id == id } + if (down) 1 else -1)?.let(::listOf)
+            }
+            val height = next?.sumOf { (heights[it.id] ?: 0) + gap } ?: return
+            if (height <= gap || abs(dragOffset) < height * 0.55f || !vm.moveItem(id, down)) return
+            haptics.tick()
+            dragOffset -= if (down) height else -height
+        }
+    }
 
     Column {
-        if (items.isNotEmpty()) {
+        if (written.isNotEmpty()) {
             val progress by animateFloatAsState(
-                doneCount.toFloat() / items.size.coerceAtLeast(1),
+                doneCount.toFloat() / written.size,
                 spring(dampingRatio = Spring.DampingRatioLowBouncy),
                 label = "p",
             )
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
                 LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f))
                 Text(
-                    "$doneCount of ${items.size}",
+                    "$doneCount of ${written.size}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 12.dp),
@@ -1099,7 +1157,7 @@ private fun Checklist(items: List<ChecklistItem>, vm: EditorViewModel) {
         open.forEachIndexed { index, item ->
             if (index > 0) Spacer(Modifier.height(4.dp))
             key(item.id) {
-                val isDragging = draggingId == item.id
+                val isDragging = item.id in dragged
                 val elevation by animateDpAsState(if (isDragging) 8.dp else 0.dp, label = "e")
                 ChecklistRow(
                     item = item,
@@ -1119,26 +1177,12 @@ private fun Checklist(items: List<ChecklistItem>, vm: EditorViewModel) {
                             onDrag = { change, amount ->
                                 change.consume()
                                 dragOffset += amount.y
-                                val all = vm.note.value.items
-                                val from = all.indexOfFirst { it.id == item.id }
-                                val step = when {
-                                    dragOffset > rowHeight * 0.6f -> 1
-                                    dragOffset < -rowHeight * 0.6f -> -1
-                                    else -> 0
-                                }
-                                if (step != 0) {
-                                    val to = from + step
-                                    if (to in all.indices && all[to].id in openIds) {
-                                        vm.moveItem(from, to)
-                                        haptics.tick()
-                                        dragOffset -= step * rowHeight
-                                    }
-                                }
+                                settleDrag(item.id)
                             },
                         )
                     },
                     modifier = Modifier
-                        .onSizeChanged { if (it.height > 0) rowHeight = it.height }
+                        .onSizeChanged { heights[item.id] = it.height }
                         .zIndex(if (isDragging) 1f else 0f)
                         .graphicsLayer {
                             translationY = if (isDragging) dragOffset else 0f
@@ -1148,7 +1192,7 @@ private fun Checklist(items: List<ChecklistItem>, vm: EditorViewModel) {
                             val s = if (isDragging) 1.03f else 1f
                             scaleX = s; scaleY = s
                         }
-                        .background(if (isDragging) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f) else Color.Transparent, RoundedCornerShape(16.dp)),
+                        .background(if (isDragging) lifted else Color.Transparent, RoundedCornerShape(16.dp)),
                 )
             }
         }

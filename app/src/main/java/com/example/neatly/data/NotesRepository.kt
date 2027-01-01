@@ -81,7 +81,7 @@ class NotesRepository(private val context: Context, private val open: () -> Neat
     }
 
     suspend fun deleteForever(toDelete: List<Note>) {
-        toDelete.forEach { reminders.cancel(it.id); com.example.neatly.reminders.StickyNotes.hide(context, it.id) }
+        toDelete.forEach { reminders.cancel(it.id); reminders.cancelSnooze(it.id); com.example.neatly.reminders.StickyNotes.hide(context, it.id) }
         versions.deleteFor(toDelete.map { it.id })
         notes.deleteForever(toDelete.map { it.id })
         com.example.neatly.widget.NeatlyWidgets.refresh(context)
@@ -101,7 +101,7 @@ class NotesRepository(private val context: Context, private val open: () -> Neat
             syncReminder(it)
             com.example.neatly.reminders.StickyNotes.refresh(context, it)
         }
-        removed.forEach { reminders.cancel(it); com.example.neatly.reminders.StickyNotes.hide(context, it) }
+        removed.forEach { reminders.cancel(it); reminders.cancelSnooze(it); com.example.neatly.reminders.StickyNotes.hide(context, it) }
         if (changed.isNotEmpty() || removed.isNotEmpty()) com.example.neatly.widget.NeatlyWidgets.refresh(context)
     }
 
@@ -123,17 +123,28 @@ class NotesRepository(private val context: Context, private val open: () -> Neat
         com.example.neatly.ui.components.ImageRatios.keepOnly(used)
     }
 
+    /**
+     * Sets every alarm again, for after a restart or a force-stop, when Android has forgotten them.
+     * Reminders that came due meanwhile go off now.
+     */
     suspend fun rescheduleAllReminders() {
-        notes.upcomingReminders(System.currentTimeMillis()).forEach { syncReminder(it) }
+        val now = System.currentTimeMillis()
+        notes.withReminders().forEach { note ->
+            val at = note.reminderAt ?: return@forEach
+            // A repeating reminder moves on when it goes off, so one that's in the past never did.
+            if (at > now || reminders.waitingFor(note.id) == at || note.repeat != ReminderRepeat.None) reminders.schedule(note.id, at)
+            reminders.snoozedUntil(note.id)?.let { reminders.snooze(note.id, it) }
+        }
     }
 
     private fun syncReminder(note: Note) {
         val at = note.reminderAt
         if (at != null && at > System.currentTimeMillis() && !note.isTrashed) {
             reminders.schedule(note.id, at)
-        } else {
+        } else if (at == null || note.isTrashed || reminders.waitingFor(note.id) != at) {
             reminders.cancel(note.id)
-        }
+        } // Otherwise it's due, and about to go off.
+        if (at == null || note.isTrashed || note.repeat == ReminderRepeat.None) reminders.cancelSnooze(note.id)
     }
 
     // ---- Backup -------------------------------------------------------------------------

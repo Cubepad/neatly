@@ -225,7 +225,7 @@ Locked notes don't sync. They stay on the device where they were locked, and not
 
 **Emptying the trash automatically** uses the longest `trashDays` of all devices in the folder. If any device's can't be read, wait.
 
-**Reminders** sync, so every device shows them. Marking one done or snoozing it is a change, and applies everywhere.
+**Reminders** sync, so every device shows them. Marking one done or snoozing it is a change, and applies everywhere. Snoozing one that repeats isn't: it comes back later on that device only, so the times it repeats at stay the same.
 
 **A repeating reminder moving on after it fires isn't a change.** Each device works out the next time from its `at` and `repeat`, and leaves the synced version alone. If the note's time is one that repeating from the synced `at` reaches, it moved on by itself. Otherwise a daily reminder going off could undo someone changing its time on another device.
 

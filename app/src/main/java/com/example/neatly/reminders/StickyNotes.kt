@@ -66,7 +66,7 @@ object StickyNotes {
             .setContentTitle(note.title.ifBlank { if (note.isChecklist) "Checklist" else "Note" })
             .setContentText(body.lineSequence().firstOrNull().orEmpty())
             .setStyle(NotificationCompat.BigTextStyle().bigText(body.take(4000)))
-            .setColor(0xFF5E35B1.toInt())
+            .setColor(NOTIFICATION_COLOR)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)

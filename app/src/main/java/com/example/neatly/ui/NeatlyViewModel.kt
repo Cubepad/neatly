@@ -268,7 +268,9 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             com.example.neatly.data.UserTemplates.load(app)
             ReminderScheduler.ensureChannel(app)
-            delay(4_000)
+            delay(1_500)
+            repository.rescheduleAllReminders()
+            delay(2_500)
             com.example.neatly.data.NotesRepository.trashDays = settings.value.trashDays.toLong()
             repository.purgeOldTrash()
             repository.cleanupImages()
@@ -395,7 +397,10 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
                 _messages.emit(UiMessage("Couldn't read that image"))
                 return@launch
             }
-            navigate(Screen.Editor(0L, initial = Note(content = text.orEmpty().take(100_000), images = names, isLocked = inVault)))
+            navigate(Screen.Editor(0L, initial = Note(
+                content = text.orEmpty().take(100_000), images = names, isLocked = inVault, colorKey = settings.value.defaultColor,
+                labelIds = listOfNotNull((_section.value as? Section.ByLabel)?.labelId),
+            )))
         }
     }
 
@@ -628,7 +633,10 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     fun duplicate(targets: List<Note> = selectedNotes()) {
         viewModelScope.launch {
             var missed = 0
-            targets.forEach {
+            // As they are now, with anything typed in the last moment.
+            val latest = NoteLocks.latest(repository, targets.map { it.id })
+            if (latest.any { it.isSealedShut }) { _messages.emit(UiMessage("Unlock your locked notes first")); return@launch }
+            latest.forEach {
                 val photos = NotePhotos.copyAll(getApplication(), it.images, vault = it.isLocked)
                 missed += photos.missed
                 try {
@@ -659,7 +667,9 @@ class NeatlyViewModel(app: Application) : AndroidViewModel(app) {
     fun merge(targets: List<Note> = selectedNotes()) {
         if (targets.size < 2) return
         viewModelScope.launch {
-            val ordered = targets.sortedBy { it.createdAt }
+            val ordered = NoteLocks.latest(repository, targets.map { it.id }).sortedBy { it.createdAt }
+            if (ordered.any { it.isSealedShut }) { _messages.emit(UiMessage("Unlock your locked notes first")); return@launch }
+            if (ordered.size < 2) return@launch
             val allLists = ordered.all { it.isChecklist }
             val title = ordered.firstOrNull { it.title.isNotBlank() }?.title?.trim().orEmpty()
             val body = if (allLists) "" else ordered.mapIndexed { i, n ->

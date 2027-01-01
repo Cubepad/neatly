@@ -747,4 +747,95 @@ class NotePhotosTest {
         assertTrue(stored(a.id).isSealedShut)
         assertEquals("Secret", repo.get(a.id)!!.title)
     }
+
+    // ---- Reminders that were missed ----------------------------------------------------------
+
+    private val notifications = app.getSystemService(android.app.NotificationManager::class.java)
+    private val alarms = ReminderScheduler(app)
+
+    private fun allowNotifications() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(app.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    /** As restarting the phone does: the alarm is gone, but Neatly doesn't know that. */
+    private fun forgetAlarm(id: Long) = app.getSystemService(android.app.AlarmManager::class.java).cancel(
+        android.app.PendingIntent.getBroadcast(
+            app, id.toInt(),
+            Intent(app, ReminderReceiver::class.java).setAction(ReminderScheduler.ACTION_REMIND).setData(android.net.Uri.parse("neatly://note/$id")),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+    )
+
+    private fun shown(id: Long) = notifications.activeNotifications.firstOrNull { it.id == id.toInt() }?.notification
+
+    private suspend fun waitFor(what: String, ok: suspend () -> Boolean) {
+        val end = System.currentTimeMillis() + 15_000
+        while (!ok()) { assertTrue("Never happened: $what", System.currentTimeMillis() < end); kotlinx.coroutines.delay(100) }
+    }
+
+    @Test fun aReminderMissedWhileThePhoneWasOffGoesOffAfterwards() = runBlocking {
+        allowNotifications()
+        val at = System.currentTimeMillis() + 1_500
+        val a = withReminder(at); val b = withReminder(at, ReminderRepeat.Daily)
+        listOf(a, b).forEach { forgetAlarm(it.id) }
+        kotlinx.coroutines.delay(2_500)
+        assertNull(shown(a.id))
+        repo.rescheduleAllReminders()
+        waitFor("the missed reminder") { shown(a.id) != null }
+        waitFor("the missed repeating reminder") { shown(b.id) != null }
+        assertEquals(at, shown(a.id)!!.`when`) // It says when it was due.
+        waitFor("the next day's") { stored(b.id).reminderAt!! > System.currentTimeMillis() }
+        assertEquals(at, stored(a.id).reminderAt)
+        // Once is enough.
+        notifications.cancel(a.id.toInt()); notifications.cancel(b.id.toInt())
+        repo.rescheduleAllReminders()
+        kotlinx.coroutines.delay(2_000)
+        assertNull(shown(a.id)); assertNull(shown(b.id))
+    }
+
+    @Test fun anOldReminderStuckInThePastStartsRepeatingAgain() = runBlocking {
+        val a = withReminder(System.currentTimeMillis() - 30 * 24 * hour, ReminderRepeat.Daily)
+        repo.rescheduleAllReminders()
+        waitFor("its next time") { stored(a.id).reminderAt!! > System.currentTimeMillis() }
+        notifications.cancel(a.id.toInt())
+    }
+
+    @Test fun snoozingARepeatingReminderKeepsItsTimes() = runBlocking {
+        allowNotifications()
+        val at = System.currentTimeMillis() + hour
+        val a = withReminder(at, ReminderRepeat.Daily)
+        app.sendBroadcast(Intent(app, ReminderReceiver::class.java).setAction(ReminderScheduler.ACTION_SNOOZE)
+            .putExtra(ReminderScheduler.EXTRA_NOTE_ID, a.id).putExtra(ReminderScheduler.EXTRA_SNOOZE_MINUTES, 600))
+        waitFor("the snooze") { alarms.snoozedUntil(a.id) != null }
+        assertEquals(at, stored(a.id).reminderAt)
+        // It shows again when the time comes, and still leaves the note alone.
+        alarms.snooze(a.id, System.currentTimeMillis() - 1)
+        waitFor("the snoozed reminder") { shown(a.id) != null }
+        assertNull(alarms.snoozedUntil(a.id))
+        assertEquals(at, stored(a.id).reminderAt)
+        assertEquals(at, alarms.waitingFor(a.id))
+        notifications.cancel(a.id.toInt())
+        // Taking the reminder off forgets a snooze too.
+        alarms.snooze(a.id, at)
+        NoteLocks.edit(repo, listOf(a.id)) { it.copy(reminderAt = null) }
+        assertNull(alarms.snoozedUntil(a.id)); assertNull(alarms.waitingFor(a.id))
+    }
+
+    @Test fun duplicatingIncludesWhatWasJustTyped() = runBlocking {
+        val a = note("Typed")
+        val editor = editor(a)
+        editor.type { setContent("in the last moment") }
+        doing { duplicate(listOf(a)) }
+        assertEquals("in the last moment", titled("Typed (copy)").content)
+    }
+
+    @Test fun aSharedPhotoStartsWithYourDefaultColour() = runBlocking {
+        val before = vm.settings.value.defaultColor
+        try {
+            vm.updateSettings { it.copy(defaultColor = "mint") }
+            waitFor("the setting") { vm.settings.value.defaultColor == "mint" }
+            withContext(Dispatchers.Main) { vm.newNoteWithImages(emptyList(), "shared") }
+            waitFor("the note") { withContext(Dispatchers.Main) { (vm.backStack.last() as? com.example.neatly.ui.Screen.Editor)?.initial?.colorKey == "mint" } }
+        } finally { vm.updateSettings { it.copy(defaultColor = before) } }
+    }
 }

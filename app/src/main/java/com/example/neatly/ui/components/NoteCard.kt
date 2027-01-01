@@ -188,6 +188,9 @@ fun NoteCard(
             .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, primary, shape) else Modifier)
             .combinedClickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick, onLongClick = onLongClick)
     ) {
+        // With nothing to write under it, the photo fills the card, with the same edge all round.
+        val photoOnly = note.images.isNotEmpty() && !note.isSealedShut && note.title.isBlank() && note.content.isBlank() &&
+            note.items.none { it.text.isNotBlank() } && (compact || !hasMeta(note, labels))
         Column(Modifier.fillMaxWidth()) {
             note.images.firstOrNull()?.takeIf { !note.isSealedShut }?.let { name ->
                 Box {
@@ -195,7 +198,6 @@ fun NoteCard(
                     // while scrolling. Very tall or very wide photos are trimmed a little to keep the
                     // grid tidy.
                     val known = ImageRatios.get(name)
-                    val photoOnly = note.title.isBlank() && note.content.isBlank()
                     val ratio = (known ?: 4f / 3f).coerceIn(if (compact) 1.6f else if (photoOnly) 0.62f else 0.8f, 2.4f)
                     NotePhoto(
                         name, null, ContentScale.Crop,
@@ -204,8 +206,13 @@ fun NoteCard(
                             .padding(6.dp)
                             .aspectRatio(ratio)
                             .animateContentSize()
-                            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 10.dp, bottomEnd = 10.dp)),
+                            .clip(if (photoOnly) RoundedCornerShape(22.dp) else RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 10.dp, bottomEnd = 10.dp)),
                     )
+                    if (photoOnly && note.isPinned) {
+                        Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f), contentColor = Color.White, modifier = Modifier.align(Alignment.TopStart).padding(14.dp)) {
+                            Icon(Icons.Rounded.PushPin, "Pinned", Modifier.padding(6.dp).size(14.dp).graphicsLayer { rotationZ = 35f })
+                        }
+                    }
                     if (note.images.size > 1) {
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -230,7 +237,7 @@ fun NoteCard(
                     Text("Locked note", style = MaterialTheme.typography.titleMedium.copy(fontFamily = BricolageTitle))
                 }
                 if (!compact) Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) { NoteMetaRow(note, labels) }
-            } else
+            } else if (!photoOnly)
             Column(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (note.images.isEmpty()) 16.dp else 6.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -375,13 +382,15 @@ private fun ChecklistPreview(
     }
 }
 
+/** Whether a card has chips to show, other than for a link in its text. */
+private fun hasMeta(note: Note, labels: Map<Long, Label>) = note.reminderAt != null || note.isTrashed || note.labelIds.any { it in labels }
+
 @Composable
 fun NoteMetaRow(note: Note, labels: Map<Long, Label>) {
     val now = remember { System.currentTimeMillis() }
     val noteLabels = note.labelIds.mapNotNull { labels[it] }
     val firstLink = remember(note.content) { if (note.isChecklist) null else RichText.firstLink(note.content) }
-    val hasMeta = noteLabels.isNotEmpty() || note.reminderAt != null || note.isTrashed || firstLink != null
-    if (!hasMeta) return
+    if (firstLink == null && !hasMeta(note, labels)) return
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),

@@ -1,11 +1,15 @@
 package com.example.neatly.ui.components
 
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -13,7 +17,14 @@ import androidx.compose.foundation.layout.add
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -42,6 +53,19 @@ val LocalPaneWidth = compositionLocalOf { 400.dp }
  */
 val LocalNoteMorph = compositionLocalOf { true }
 
+/** How long a card takes to open into a note, or a note to close into its card. */
+const val MorphMillis = 420
+
+/** Sets off quickly and settles gently. */
+val MorphEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/** How far into the morph it has travelled [share] of the way to the card. */
+fun morphTimeAt(share: Float): Float {
+    var (low, high) = 0f to 1f
+    repeat(12) { val mid = (low + high) / 2; if (MorphEasing.transform(mid) < share) low = mid else high = mid }
+    return high
+}
+
 /** Lets a screen's own predictive-back handler scrub the navigation transition. */
 class NavBack(val seek: (Float) -> Unit, val cancel: () -> Unit)
 val LocalNavBack = compositionLocalOf<NavBack?> { null }
@@ -49,30 +73,51 @@ val LocalNavBack = compositionLocalOf<NavBack?> { null }
 /** True when a screen is shown inside the list-detail side pane. */
 val LocalInPane = compositionLocalOf { false }
 
+/** Follows a back gesture while the note is in the air, where ordinary offsets don't reach. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+private class FollowingClip(private val shape: Shape, private val offset: () -> Offset) : SharedTransitionScope.OverlayClip {
+    private val path = Path()
+    override fun getClipPath(sharedContentState: SharedTransitionScope.SharedContentState, bounds: Rect, layoutDirection: LayoutDirection, density: Density): Path {
+        path.reset()
+        path.addOutline(shape.createOutline(bounds.size, layoutDirection, density))
+        path.translate(bounds.topLeft + offset())
+        return path
+    }
+}
+
 /**
  * Shared container transform between a note card and the editor. [clip] keeps the element's
  * rounded corners while it flies between screens (by default it would be clipped square).
+ * [follow] moves it a little with the finger.
  */
 @Composable
-fun Modifier.noteSharedBounds(noteId: Long, clip: Shape = RoundedCornerShape(28.dp), scaleContent: Boolean = false): Modifier {
+fun Modifier.noteSharedBounds(
+    noteId: Long,
+    clip: Shape = RoundedCornerShape(28.dp),
+    follow: (() -> Offset)? = null,
+    onMatch: (Boolean) -> Unit = {},
+): Modifier {
     val shared = LocalSharedScope.current ?: return this
     val nav = LocalNavScope.current ?: return this
     if (noteId == 0L || !LocalNoteMorph.current) return this
+    val arriving = nav.transition.targetState == EnterExitState.Visible
     return with(shared) {
+        val state = rememberSharedContentState("note-$noteId")
+        SideEffect { onMatch(state.isMatchFound) }
         this@noteSharedBounds.sharedBounds(
-            sharedContentState = rememberSharedContentState("note-$noteId"),
+            sharedContentState = state,
             animatedVisibilityScope = nav,
-            // The editor is laid out once at full size and scaled while it flies, instead of being
-            // re-measured (and its text re-flowed) on every frame — that's what made it stutter.
-            resizeMode = if (scaleContent) SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter)
-            else SharedTransitionScope.ResizeMode.RemeasureToBounds,
-            // Staggered cross-fade: the editor stays solid until late in the close (and appears early
-            // when opening), while the card's own content only fades in near the end. The midpoint
-            // shows one clear picture instead of two half-faded ones on top of each other.
-            enter = if (scaleContent) fadeIn(tween(160, delayMillis = 30)) else fadeIn(tween(140, delayMillis = 200)),
-            exit = if (scaleContent) fadeOut(tween(140, delayMillis = 190)) else fadeOut(tween(90)),
-            clipInOverlayDuringTransition = OverlayClip(clip),
-        )
+            boundsTransform = { _, _ -> tween(MorphMillis, easing = MorphEasing) },
+            // Both are laid out once and scaled while they fly, instead of being re-measured (and
+            // their text re-flowed) on every frame, which made it stutter.
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter),
+            // What's arriving fades in over what's leaving, which stays solid underneath until it's
+            // covered. If both faded, the list would show through in the middle.
+            enter = fadeIn(if (follow != null) tween(100) else tween(130, delayMillis = 80)),
+            exit = fadeOut(tween(70, delayMillis = if (follow != null) 140 else 110)),
+            zIndexInOverlay = if (arriving) 1f else 0f,
+            clipInOverlayDuringTransition = if (follow != null) FollowingClip(clip, follow) else OverlayClip(clip),
+        ).then(if (follow != null) Modifier.graphicsLayer { follow().let { translationX = it.x; translationY = it.y } } else Modifier)
     }
 }
 

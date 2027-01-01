@@ -26,14 +26,34 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
+/** Neatly's teal, for the small icon. */
+const val NOTIFICATION_COLOR = 0xFF006B5F.toInt()
+
 class ReminderScheduler(private val context: Context) {
     private val alarms = context.getSystemService(AlarmManager::class.java)
+
+    /**
+     * When each reminder is due to go off, kept until it has. Android forgets alarms when the phone
+     * restarts or the app is force-stopped, so this is how a reminder that was missed is noticed.
+     */
+    private val waiting = context.getSharedPreferences("reminders_waiting", Context.MODE_PRIVATE)
 
     /** Exact alarms need a special permission from Android 14; without it alarms may run late. */
     fun canScheduleExact(): Boolean = alarms.canScheduleExactAlarms()
 
+    /** If [at] has passed already, it goes off straight away. */
     fun schedule(noteId: Long, at: Long) {
-        val pi = pendingIntent(noteId)
+        waiting.edit().putLong("$noteId", at).apply()
+        set(at, pendingIntent(noteId))
+    }
+
+    /** Shows a repeating reminder again later, without moving when it repeats. */
+    fun snooze(noteId: Long, at: Long) {
+        waiting.edit().putLong("$noteId again", at).apply()
+        set(at, pendingIntent(noteId, again = true))
+    }
+
+    private fun set(at: Long, pi: PendingIntent) {
         if (alarms.canScheduleExactAlarms()) {
             alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         } else {
@@ -41,13 +61,29 @@ class ReminderScheduler(private val context: Context) {
         }
     }
 
-    fun cancel(noteId: Long) = alarms.cancel(pendingIntent(noteId))
+    fun cancel(noteId: Long) {
+        waiting.edit().remove("$noteId").apply()
+        alarms.cancel(pendingIntent(noteId))
+    }
 
-    private fun pendingIntent(noteId: Long): PendingIntent = PendingIntent.getBroadcast(
+    fun cancelSnooze(noteId: Long) {
+        if (snoozedUntil(noteId) == null) return
+        waiting.edit().remove("$noteId again").apply()
+        alarms.cancel(pendingIntent(noteId, again = true))
+    }
+
+    /** The time this note's reminder hasn't gone off for yet, even if that has passed. */
+    fun waitingFor(noteId: Long): Long? = waiting.getLong("$noteId", 0).takeIf { it > 0 }
+
+    fun snoozedUntil(noteId: Long): Long? = waiting.getLong("$noteId again", 0).takeIf { it > 0 }
+
+    fun wentOff(noteId: Long, again: Boolean) = waiting.edit().remove(if (again) "$noteId again" else "$noteId").apply()
+
+    private fun pendingIntent(noteId: Long, again: Boolean = false): PendingIntent = PendingIntent.getBroadcast(
         context,
         noteId.toInt(),
         Intent(context, ReminderReceiver::class.java)
-            .setAction(ACTION_REMIND)
+            .setAction(if (again) ACTION_REMIND_AGAIN else ACTION_REMIND)
             .setData(Uri.parse("neatly://note/$noteId"))
             .putExtra(EXTRA_NOTE_ID, noteId),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -55,6 +91,7 @@ class ReminderScheduler(private val context: Context) {
 
     companion object {
         const val ACTION_REMIND = "com.example.neatly.REMIND"
+        const val ACTION_REMIND_AGAIN = "com.example.neatly.REMIND_AGAIN"
         const val ACTION_DONE = "com.example.neatly.REMINDER_DONE"
         const val ACTION_SNOOZE = "com.example.neatly.REMINDER_SNOOZE"
         const val EXTRA_NOTE_ID = "note_id"
@@ -91,6 +128,11 @@ class ReminderReceiver : BroadcastReceiver() {
         val repo = NotesRepository(context)
         val dao = NeatlyDatabase.get(context).noteDao()
         val nm = NotificationManagerCompat.from(context)
+        val scheduler = ReminderScheduler(context)
+        when (action) {
+            ReminderScheduler.ACTION_REMIND -> scheduler.wentOff(noteId, again = false)
+            ReminderScheduler.ACTION_REMIND_AGAIN -> scheduler.wentOff(noteId, again = true)
+        }
         val note = dao.get(noteId) ?: return
 
         when (action) {
@@ -103,11 +145,15 @@ class ReminderReceiver : BroadcastReceiver() {
                 nm.cancel(noteId.toInt())
                 val minutes = intent.getIntExtra(ReminderScheduler.EXTRA_SNOOZE_MINUTES, 10)
                 val at = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes.toLong())
-                NoteLocks.edit(repo, listOf(noteId)) { it.copy(reminderAt = at) }
+                // A repeating reminder keeps its own times, so "every day at 9" stays at 9.
+                if (note.repeat != com.example.neatly.data.ReminderRepeat.None) scheduler.snooze(noteId, at)
+                else NoteLocks.edit(repo, listOf(noteId)) { it.copy(reminderAt = at) }
             }
+            ReminderScheduler.ACTION_REMIND_AGAIN -> if (!note.isTrashed && note.reminderAt != null) notify(context, note, System.currentTimeMillis())
             else -> {
                 if (note.isTrashed || note.reminderAt == null) return
-                notify(context, note)
+                // Something else may have moved it on already, such as the time being changed.
+                notify(context, note, minOf(note.reminderAt, System.currentTimeMillis()))
                 // Move repeating reminders on to their next occurrence, unless it's been changed just now.
                 val next = note.repeat.next(note.reminderAt) ?: return
                 NoteLocks.edit(repo, listOf(noteId)) { if (it.reminderAt == note.reminderAt) it.copy(reminderAt = next) else it }
@@ -115,7 +161,8 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun notify(context: Context, note: Note) {
+    /** [due] is when it was meant to go off, which the notification shows if the phone was off then. */
+    private fun notify(context: Context, note: Note, due: Long) {
         ReminderScheduler.ensureChannel(context)
         val id = note.id.toInt()
         fun broadcast(action: String, code: Int, minutes: Int = 0) = PendingIntent.getBroadcast(
@@ -149,12 +196,14 @@ class ReminderReceiver : BroadcastReceiver() {
                 NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle("Neatly reminder")
-                    .setColor(0xFF5E35B1.toInt())
+                    .setColor(NOTIFICATION_COLOR)
                     .build()
             )
             .setContentText(body.lineSequence().firstOrNull().orEmpty())
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setColor(0xFF5E35B1.toInt())
+            .setWhen(due)
+            .setShowWhen(true)
+            .setColor(NOTIFICATION_COLOR)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)

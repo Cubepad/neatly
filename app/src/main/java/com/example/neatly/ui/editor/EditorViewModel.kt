@@ -4,7 +4,11 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.neatly.data.ChecklistItem
+import com.example.neatly.data.asText
 import com.example.neatly.data.groups
+import com.example.neatly.data.itemsFromText
+import com.example.neatly.data.moved
+import com.example.neatly.data.without
 import com.example.neatly.data.toggled
 import com.example.neatly.data.Note
 import com.example.neatly.data.ImageStore
@@ -183,15 +187,13 @@ class EditorViewModel(
         if (n.isChecklist) {
             n.copy(
                 isChecklist = false,
-                content = n.items.filter { it.text.isNotBlank() }.joinToString("\n") { it.text },
+                content = n.items.asText(),
                 items = emptyList(),
             )
         } else {
-            val lines = n.content.lines().map { it.trim().removePrefix("- ").removePrefix("* ") }
-                .filter { it.isNotBlank() }
             n.copy(
                 isChecklist = true,
-                items = lines.map { ChecklistItem(text = it) }.ifEmpty { listOf(ChecklistItem()) },
+                items = itemsFromText(n.content).ifEmpty { listOf(ChecklistItem()) },
                 content = "",
             )
         }
@@ -253,14 +255,18 @@ class EditorViewModel(
         val items = _note.value.items
         val idx = items.indexOfFirst { it.id == id }
         val focus = items.getOrNull(idx - 1)?.id ?: items.getOrNull(idx + 1)?.id
-        edit(coalesce = false) { n -> n.copy(items = n.items.filterNot { it.id == id }) }
+        edit(coalesce = false) { n -> n.copy(items = n.items.without { it.id == id }) }
         _focusItem.value = focus
         return focus
     }
 
-    fun moveItem(from: Int, to: Int) = edit(coalesce = false) { n ->
-        if (from !in n.items.indices || to !in n.items.indices) return@edit n
-        n.copy(items = n.items.toMutableList().apply { add(to, removeAt(from)) })
+    /** Swaps an item (with its sub-items) with the one shown above or below it. False if it can't go further. */
+    fun moveItem(id: String, down: Boolean): Boolean {
+        val items = _note.value.items
+        val moved = items.moved(id, down)
+        if (moved == items) return false
+        edit(coalesce = false) { it.copy(items = moved) }
+        return true
     }
 
     fun sortItems() = edit(coalesce = false) { n ->
@@ -269,7 +275,7 @@ class EditorViewModel(
         n.copy(items = open.sortedBy { it.root.text.lowercase() }.flatMap { it.all } + done.flatMap { it.all })
     }
 
-    fun clearChecked() = edit(coalesce = false) { n -> n.copy(items = n.items.filterNot { it.checked }) }
+    fun clearChecked() = edit(coalesce = false) { n -> n.copy(items = n.items.without { it.checked }) }
     fun uncheckAll() = edit(coalesce = false) { n -> n.copy(items = n.items.map { it.copy(checked = false) }) }
     fun focusConsumed() { _focusItem.value = null }
 

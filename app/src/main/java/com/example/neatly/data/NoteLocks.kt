@@ -93,6 +93,15 @@ object NoteLocks {
             }
         }
 
+    /** Notes as they are now, with everything typed so far saved first. */
+    suspend fun latest(repository: NotesRepository, noteIds: List<Long>): List<Note> =
+        withContext(NonCancellable + Dispatchers.Main.immediate) {
+            holding {
+                editors.filter { it.openId in noteIds }.forEach { it.saveWaiting() }
+                noteIds.mapNotNull { repository.get(it) }
+            }
+        }
+
     /**
      * Makes a change to notes from outside the editor. It's made to each note as it's stored now, not
      * to the caller's copy, which can be behind. An open editor makes the same [change] to its own

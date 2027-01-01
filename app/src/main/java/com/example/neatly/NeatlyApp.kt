@@ -286,7 +286,7 @@ private fun AppContent(
                 navScope.launch {
                     val from = seek.fraction
                     runCatching {
-                        animate(from, 0f, animationSpec = tween((from * 300).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) { v, _ ->
+                        animate(from, 0f, animationSpec = tween(220, easing = LinearOutSlowInEasing)) { v, _ ->
                             if (v > 0f) navScope.launch { runCatching { seek.seekTo(v, target) } }
                         }
                         seek.snapTo(displayed)
@@ -318,8 +318,12 @@ private fun AppContent(
                 if (targetState is Screen.Search || initialState is Screen.Search) {
                     fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(160))
                 } else if (targetState is Screen.Editor || initialState is Screen.Editor) {
-                    (fadeIn(tween(260, delayMillis = 40)) + scaleIn(tween(320), initialScale = if (opening) 0.92f else 1.04f)) togetherWith
-                        (fadeOut(tween(160)) + scaleOut(tween(320), targetScale = if (opening) 1.02f else 0.96f))
+                    // The list waits behind, a little smaller and dimmed, and comes forward as the note closes.
+                    // A note whose card isn't on screen shrinks away instead.
+                    if (opening) (fadeIn(tween(200)) + scaleIn(tween(MorphMillis, easing = MorphEasing), initialScale = 0.9f)) togetherWith
+                        (fadeOut(tween(MorphMillis, easing = LinearEasing), targetAlpha = 0.3f) + scaleOut(tween(MorphMillis, easing = MorphEasing), targetScale = 0.95f))
+                    else ((fadeIn(tween(MorphMillis / 2, easing = LinearEasing), initialAlpha = 0.45f) + scaleIn(tween(MorphMillis, easing = MorphEasing), initialScale = 0.95f)) togetherWith
+                        (fadeOut(tween(160, delayMillis = 60)) + scaleOut(tween(MorphMillis, easing = MorphEasing), targetScale = 0.8f))).apply { targetContentZIndex = -1f }
                 } else if (opening) {
                     (slideInHorizontally(spatial) { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally(spatial) { -it / 6 } + fadeOut())
                 } else {

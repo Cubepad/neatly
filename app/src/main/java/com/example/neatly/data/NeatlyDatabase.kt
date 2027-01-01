@@ -110,8 +110,8 @@ interface NoteDao : DeletionQueries {
     @Query("INSERT OR REPLACE INTO deletions (syncId, kind, deletedAt) SELECT syncId, 'note', MAX(:now, changedAt + 1) FROM notes WHERE id IN (:ids)")
     suspend fun recordDeleted(ids: List<Long>, now: Long)
 
-    @Query("SELECT * FROM notes WHERE reminderAt IS NOT NULL AND reminderAt > :now AND isTrashed = 0")
-    suspend fun upcomingReminders(now: Long): List<Note>
+    @Query("SELECT * FROM notes WHERE reminderAt IS NOT NULL AND isTrashed = 0")
+    suspend fun withReminders(): List<Note>
 }
 
 @Dao

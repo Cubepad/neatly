@@ -55,6 +55,70 @@ fun List<ChecklistItem>.groups(): List<ChecklistGroup> {
     return out
 }
 
+/** Takes items out. Sub-items left without their parent become normal items, rather than joining the one above. */
+fun List<ChecklistItem>.without(gone: (ChecklistItem) -> Boolean): List<ChecklistItem> = groups().flatMap { g ->
+    if (gone(g.root)) g.children.filterNot(gone).map { it.copy(indent = 0) } else g.all.filterNot(gone)
+}
+
+/**
+ * Moves an unfinished item past the one shown next to it: up if [down] is false. An item with
+ * sub-items takes them along and passes whole groups. Finished groups are shown further down, so
+ * they're passed over and stay where they are. Unchanged if it can't go that way.
+ */
+fun List<ChecklistItem>.moved(id: String, down: Boolean): List<ChecklistItem> {
+    val open = groups().filterNot { it.root.checked }
+    val at = open.indexOfFirst { it.root.id == id }
+    if (at >= 0) {
+        val next = open.getOrNull(if (down) at + 1 else at - 1) ?: return this
+        val block = open[at].all.toMutableList().also { it[0] = it[0].copy(indent = 0) }
+        val ids = block.map { it.id }.toSet()
+        val rest = filterNot { it.id in ids }.map { if (it.id == next.root.id) it.copy(indent = 0) else it }
+        val to = if (down) rest.indexOfFirst { it.id == next.all.last().id } + 1 else rest.indexOfFirst { it.id == next.root.id }
+        return rest.take(to) + block + rest.drop(to)
+    }
+    val shown = open.flatMap { it.all }
+    val from = shown.indexOfFirst { it.id == id }
+    // Nothing can be a sub-item above the first item.
+    val before = (if (from < 0) null else shown.getOrNull(if (down) from + 1 else from - 2)) ?: return this
+    val rest = filterNot { it.id == id }
+    val to = rest.indexOfFirst { it.id == before.id } + 1
+    return rest.take(to) + shown[from] + rest.drop(to)
+}
+
+private val DueInText = Regex("""\s*\(due (\d{4}-\d{2}-\d{2})\)$""")
+private val MarkInText = Regex("""^(?:[-*•]\s+)?(?:(☑|\[[xX]])|(☐|\[ ]))\s*|^[-*•]\s+""")
+
+/** The list as a note's text. Ticks, due dates and sub-items are written out, so [itemsFromText] can bring them back. */
+fun List<ChecklistItem>.asText(): String {
+    val written = filter { it.text.isNotBlank() }
+    val ticks = written.any { it.checked }
+    return written.joinToString("\n") { i ->
+        val due = i.due?.let { " (due ${java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate()})" }.orEmpty()
+        "    ".repeat(i.indent) + (if (!ticks) "" else if (i.checked) "☑ " else "☐ ") + i.text + due
+    }
+}
+
+/** A note's text as a list, one item per line. */
+fun itemsFromText(text: String): List<ChecklistItem> {
+    val items = mutableListOf<ChecklistItem>()
+    for (line in text.lines()) {
+        val inner = line.trim()
+        val mark = MarkInText.find(inner)
+        val rest = inner.drop(mark?.value?.length ?: 0)
+        val due = DueInText.find(rest)
+        val day = due?.let { runCatching { java.time.LocalDate.parse(it.groupValues[1]) }.getOrNull() }
+        val words = if (day == null) rest else rest.take(due.range.first)
+        if (words.isBlank()) continue
+        items += ChecklistItem(
+            text = words.trim(),
+            checked = mark?.groupValues?.get(1)?.isNotEmpty() == true,
+            indent = if (items.isNotEmpty() && (line.startsWith("  ") || line.startsWith("\t"))) 1 else 0,
+            due = day?.atStartOfDay(java.time.ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+        )
+    }
+    return items
+}
+
 @Immutable
 @Entity(tableName = "notes", indices = [Index("syncId", unique = true)])
 data class Note(
