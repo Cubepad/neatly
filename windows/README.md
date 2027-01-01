@@ -63,7 +63,9 @@ To select several notes, Ctrl + click a card, or right-click it and choose **Sel
 
 Type `[[` in a note to link to another one. **Linked from**, at the bottom of a note, lists the notes that link to it. To start from a template, use the arrow beside the new note button. To make your own, open a note's **⋯** menu and choose **Save as a template**. Templates stay on this PC.
 
-**Draw a sketch** and **Share as a picture** are in the **⋯** menu too. Links in a note show a preview of their page. Neatly has to open the page for that, so the website can tell that someone did. Settings can turn previews off.
+**Draw a sketch** and **Share as a picture** are in the **⋯** menu too. Links in a note show a preview of their page. Neatly has to open the page for that, so the website can tell that someone did. Settings can turn previews off. A note with only a link shows the page's picture on its card.
+
+The **⋯** menu also turns a note into a checklist or back, and has **Version history**, for looking at what a note said before and bringing it back. If a note has several photos, right-click one and choose **Make cover photo** to pick the one its card shows.
 
 Right-click a label to change its name, colour or icon. Those sync.
 
